@@ -6,44 +6,60 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use log::*;
-use mlua::{HookTriggers, Lua, Table, VmState};
+use mlua::{HookTriggers, Lua, Table, Value, VmState};
 use tokio::sync::oneshot;
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::time::{Instant, timeout_at};
 
 use crate::configuration::is_identifier;
-use crate::message::Message;
 
 /// Memory available to the Lua state of a sensor.
 const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
 /// The time limit is checked every this many Lua instructions.
 const HOOK_INSTRUCTIONS: u32 = 10_000;
+/// Values a script may return in `sensor.values`.
+pub const MAX_READINGS: usize = 1000;
 
-/// Values filled by the Lua script in the `sensor` table.
-#[derive(Default, Clone, Debug)]
-pub struct SensorData {
+/// Helpers given to every script as the `lunasense` table, see the README.
+const PRELUDE: &str = include_str!("prelude.lua");
+
+/// One value of a sensor: a topic and a Home Assistant entity.
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct Reading {
     pub name: String,
     pub id: String,
     pub class: String,
     pub unit: Option<String>,
-    /// Seconds between two runs, the update period if not set.
-    pub period: Option<u64>,
+    /// Home Assistant state class: measurement, total or total_increasing.
+    pub state_class: Option<String>,
 
     pub value: String,
+}
+
+/// What a run of a script returns.
+#[derive(Default, Clone, Debug)]
+pub struct Output {
+    pub readings: Vec<Reading>,
+    /// Seconds between two runs, the update period if not set.
+    pub period: Option<u64>,
 }
 
 /// Result of an update for a sensor.
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
-    /// The sensor ran, its value is new.
+    /// The sensor ran, its values are new.
     Updated,
     /// The sensor failed: nothing to publish.
     Failed,
-    /// Not run, its period is not elapsed: the last data is kept.
+    /// Not run, its period is not elapsed: the last values are kept.
     NotDue,
 }
 
-type Reply = oneshot::Sender<Result<SensorData, String>>;
+type Reply = oneshot::Sender<Result<Output, String>>;
+
+fn error(message: String) -> mlua::Error {
+    mlua::Error::RuntimeError(message)
+}
 
 /// The Lua state, owned by the thread of the sensor.
 struct Script {
@@ -57,6 +73,32 @@ impl Script {
     fn new(name: String, code: String, timeout: Duration) -> mlua::Result<Script> {
         let lua = Lua::new();
         lua.set_memory_limit(MEMORY_LIMIT)?;
+
+        let lunasense = lua.create_table()?;
+        // Lua has no way to list a directory.
+        lunasense.set(
+            "list",
+            lua.create_function(|_, path: String| {
+                let mut names: Vec<String> = std::fs::read_dir(&path)
+                    .map(|entries| {
+                        entries
+                            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                names.sort();
+                Ok(names)
+            })?,
+        )?;
+        // Monotonic clock in seconds, for the rates.
+        let start = std::time::Instant::now();
+        lunasense.set(
+            "time",
+            lua.create_function(move |_, ()| Ok(start.elapsed().as_secs_f64()))?,
+        )?;
+        lua.globals().set("lunasense", lunasense)?;
+        lua.load(PRELUDE).set_name("prelude").exec()?;
+
         Ok(Script {
             lua,
             name,
@@ -65,7 +107,7 @@ impl Script {
         })
     }
 
-    fn run(&self) -> mlua::Result<SensorData> {
+    fn run(&self) -> mlua::Result<Output> {
         // Stops a script running Lua code for too long. A script waiting in
         // a C function is not stopped: the caller stops waiting for it.
         let deadline = std::time::Instant::now() + self.timeout;
@@ -74,9 +116,7 @@ impl Script {
             HookTriggers::new().every_nth_instruction(HOOK_INSTRUCTIONS),
             move |_, _| {
                 if std::time::Instant::now() > deadline {
-                    Err(mlua::Error::RuntimeError(format!(
-                        "stopped after {timeout:?}"
-                    )))
+                    Err(error(format!("stopped after {timeout:?}")))
                 } else {
                     Ok(VmState::Continue)
                 }
@@ -84,46 +124,154 @@ impl Script {
         )?;
 
         // A fresh table on each run, so values from a previous run never leak.
-        self.lua.globals().set("sensor", self.lua.create_table()?)?;
+        let sensor = self.lua.create_table()?;
+        sensor.set("values", self.lua.create_table()?)?;
+        self.lua.globals().set("sensor", sensor)?;
         self.lua.load(&self.code).set_name(&self.name).exec()?;
 
         let sensor: Table = self.lua.globals().get("sensor")?;
-        let unit: Option<String> = sensor.get("unit")?;
-        let period: Option<mlua::Value> = sensor.get("period")?;
+        let period: Option<Value> = sensor.get("period")?;
+        let values: Table = sensor
+            .get::<Option<Table>>("values")?
+            .ok_or_else(|| error(String::from("sensor.values must be a table")))?;
 
-        let data = SensorData {
-            name: sensor.get("name")?,
-            id: sensor.get("id")?,
-            class: sensor.get("class")?,
-            unit: unit.filter(|unit| !unit.is_empty()),
-            period: period.map(parse_period).transpose()?,
-            value: sensor.get("value")?,
-        };
-
-        // Both are topic levels and parts of Home Assistant ids.
-        for (field, value) in [("id", &data.id), ("class", &data.class)] {
-            if !is_identifier(value) {
-                return Err(mlua::Error::RuntimeError(format!(
-                    "invalid sensor.{field} '{value}': only letters, digits, '-' and '_' are allowed"
+        let readings = match sensor.get::<Value>("value")? {
+            Value::Nil => readings(&values)?,
+            // One value set directly in the sensor table.
+            _ if values.raw_len() > 0 => {
+                return Err(error(String::from(
+                    "set either sensor.value or sensor.values, not both",
                 )));
             }
-        }
+            _ => reading(&sensor, "sensor")?.into_iter().collect(),
+        };
 
-        Ok(data)
+        Ok(Output {
+            readings,
+            period: period.map(parse_period).transpose()?,
+        })
     }
 }
 
+/// The entries of `sensor.values`, without those whose value is nil.
+fn readings(values: &Table) -> mlua::Result<Vec<Reading>> {
+    let len = values.raw_len();
+    if len > MAX_READINGS {
+        return Err(error(format!(
+            "sensor.values has {len} entries, at most {MAX_READINGS} are allowed"
+        )));
+    }
+
+    let mut readings = Vec::with_capacity(len);
+    let mut ids = std::collections::HashSet::new();
+    for i in 1..=len {
+        let entry: Table = values
+            .raw_get::<Option<Table>>(i)?
+            .ok_or_else(|| error(format!("sensor.values[{i}] is not a table")))?;
+
+        if let Some(reading) = reading(&entry, &format!("sensor.values[{i}]"))? {
+            if !ids.insert(reading.id.clone()) {
+                return Err(error(format!(
+                    "sensor.values: duplicate id '{}'",
+                    reading.id
+                )));
+            }
+            readings.push(reading);
+        }
+    }
+    Ok(readings)
+}
+
+/// A reading from a table with id, name, value, unit, class and state_class.
+/// None if the value is nil: rates have no value on the first run.
+fn reading(table: &Table, path: &str) -> mlua::Result<Option<Reading>> {
+    let Some((value, numeric)) = format_value(table.get("value")?, path)? else {
+        return Ok(None);
+    };
+
+    let text = |field: &str| -> mlua::Result<Option<String>> {
+        match table.get::<Value>(field)? {
+            Value::Nil => Ok(None),
+            Value::String(text) => {
+                Ok(Some(text.to_str()?.to_string()).filter(|text| !text.is_empty()))
+            }
+            other => Err(error(format!(
+                "{path}.{field} must be a string, not {}",
+                other.type_name()
+            ))),
+        }
+    };
+
+    let id = text("id")?.ok_or_else(|| error(format!("{path}.id is not set")))?;
+    let class = text("class")?.unwrap_or_else(|| String::from("None"));
+
+    // Both are topic levels and parts of Home Assistant ids.
+    for (field, value) in [("id", &id), ("class", &class)] {
+        if !is_identifier(value) {
+            return Err(error(format!(
+                "invalid {path}.{field} '{value}': only letters, digits, '-' and '_' are allowed"
+            )));
+        }
+    }
+
+    let state_class = match text("state_class")?.as_deref() {
+        // Numbers get graphs and statistics in Home Assistant.
+        None if numeric => Some(String::from("measurement")),
+        None | Some("none") => None,
+        Some(class @ ("measurement" | "total" | "total_increasing")) => Some(class.to_string()),
+        Some(other) => {
+            return Err(error(format!(
+                "invalid {path}.state_class '{other}': measurement, total, total_increasing or none"
+            )));
+        }
+    };
+
+    Ok(Some(Reading {
+        name: text("name")?.unwrap_or_else(|| id.clone()),
+        id,
+        class,
+        unit: text("unit")?,
+        state_class,
+        value,
+    }))
+}
+
+/// The published text of a value and whether it is a number.
+fn format_value(value: Value, path: &str) -> mlua::Result<Option<(String, bool)>> {
+    Ok(Some(match value {
+        Value::Nil => return Ok(None),
+        Value::String(text) => (text.to_str()?.to_string(), false),
+        Value::Integer(number) => (number.to_string(), true),
+        Value::Number(number) if number.is_finite() => {
+            // At most 6 decimals: 0.1 + 0.2 is published as 0.3.
+            let rounded = (number * 1e6).round() / 1e6;
+            (if rounded == 0.0 { 0.0 } else { rounded }.to_string(), true)
+        }
+        Value::Boolean(state) => (String::from(if state { "ON" } else { "OFF" }), false),
+        other => {
+            return Err(error(format!(
+                "{path}.value must be a string, a finite number or a boolean, not {}",
+                if let Value::Number(_) = other {
+                    "an infinite or NaN number"
+                } else {
+                    other.type_name()
+                }
+            )));
+        }
+    }))
+}
+
 /// `sensor.period`: a whole number of seconds, at least 1.
-fn parse_period(value: mlua::Value) -> mlua::Result<u64> {
+fn parse_period(value: Value) -> mlua::Result<u64> {
     let seconds = match value {
-        mlua::Value::Integer(seconds) => Some(seconds),
-        mlua::Value::Number(seconds) if seconds.fract() == 0.0 => Some(seconds as i64),
+        Value::Integer(seconds) => Some(seconds),
+        Value::Number(seconds) if seconds.fract() == 0.0 => Some(seconds as i64),
         _ => None,
     };
 
     match seconds.and_then(|seconds| u64::try_from(seconds).ok()) {
         Some(seconds) if seconds >= 1 => Ok(seconds),
-        _ => Err(mlua::Error::RuntimeError(format!(
+        _ => Err(error(format!(
             "invalid sensor.period {value:?}: a whole number of seconds, at least 1, is expected"
         ))),
     }
@@ -133,7 +281,7 @@ pub struct Sensor {
     name: String,
     requests: mpsc::Sender<Reply>,
     /// Result of the run in progress.
-    pending: Option<oneshot::Receiver<Result<SensorData, String>>>,
+    pending: Option<oneshot::Receiver<Result<Output, String>>>,
     /// A run was started by the last `start()`.
     started: bool,
     /// The previous run is still running.
@@ -148,7 +296,7 @@ pub struct Sensor {
     period: Duration,
     update_period: Duration,
     timeout: Duration,
-    data: Option<SensorData>,
+    output: Option<Output>,
     failing: bool,
     prefix: String,
     client_id: String,
@@ -204,7 +352,7 @@ impl Sensor {
             period: update_period,
             update_period,
             timeout,
-            data: None,
+            output: None,
             failing: false,
             prefix: prefix.to_string(),
             client_id: client_id.to_string(),
@@ -289,19 +437,19 @@ impl Sensor {
     }
 
     /// Errors are logged only when the sensor starts failing.
-    fn update(&mut self, result: Result<SensorData, String>) -> Outcome {
+    fn update(&mut self, result: Result<Output, String>) -> Outcome {
         match result {
-            Ok(data) => {
+            Ok(output) => {
                 if self.failing {
                     info!("Sensor {} works again", self.name);
                     self.failing = false;
                 }
-                self.period = data
+                self.period = output
                     .period
                     .map(Duration::from_secs)
                     .unwrap_or(self.update_period)
                     .max(self.update_period);
-                self.data = Some(data);
+                self.output = Some(output);
                 Outcome::Updated
             }
             Err(error) => {
@@ -311,33 +459,30 @@ impl Sensor {
                     error!("Error in sensor {}: {error}", self.name);
                     self.failing = true;
                 }
-                self.data = None;
+                self.output = None;
                 Outcome::Failed
             }
         }
     }
 
-    /// Data of the last successful run, None if the last run failed.
-    pub fn data(&self) -> Option<&SensorData> {
-        self.data.as_ref()
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
-    /// Topic where the sensor value is published.
-    pub fn topic(&self) -> Option<String> {
-        let data = self.data.as_ref()?;
-        Some(format!(
+    /// Values of the last successful run, empty if the last run failed.
+    pub fn readings(&self) -> &[Reading] {
+        self.output
+            .as_ref()
+            .map(|output| output.readings.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// Topic where a value of this sensor is published.
+    pub fn topic(&self, reading: &Reading) -> String {
+        format!(
             "{}/{}/{}/{}",
-            self.prefix, self.client_id, data.class, data.id
-        ))
-    }
-
-    pub fn get_message(&self) -> Option<Message> {
-        Some(Message {
-            topic: self.topic()?,
-            value: self.data.as_ref()?.value.clone(),
-            retain: false,
-            expiry: None,
-        })
+            self.prefix, self.client_id, reading.class, reading.id
+        )
     }
 }
 
@@ -391,10 +536,12 @@ mod tests {
 
         assert_eq!(Outcome::Updated, run(&mut sensor).await);
 
-        let message = sensor.get_message().unwrap();
-        assert_eq!("prefix/id/None/total_mem", message.topic);
-        assert_eq!("test", message.value);
-        assert_eq!(Some("GB"), sensor.data().unwrap().unit.as_deref());
+        let reading = &sensor.readings()[0];
+        assert_eq!("prefix/id/None/total_mem", sensor.topic(reading));
+        assert_eq!("test", reading.value);
+        assert_eq!(Some("GB"), reading.unit.as_deref());
+        // A string value: no Home Assistant state class.
+        assert_eq!(None, reading.state_class);
     }
 
     #[tokio::test]
@@ -403,11 +550,10 @@ mod tests {
         let mut sensor = sensor(&code, Duration::from_secs(5));
 
         assert_eq!(Outcome::Updated, run(&mut sensor).await);
-        assert!(sensor.get_message().is_some());
+        assert_eq!(1, sensor.readings().len());
 
         assert_eq!(Outcome::Failed, run(&mut sensor).await);
-        assert!(sensor.get_message().is_none());
-        assert!(sensor.data().is_none());
+        assert!(sensor.readings().is_empty());
     }
 
     #[tokio::test]
@@ -512,7 +658,7 @@ mod tests {
 
         sensor.start(t0);
         assert_eq!(Outcome::Updated, sensor.finish(deadline()).await);
-        assert_eq!("1", sensor.get_message().unwrap().value);
+        assert_eq!("1", sensor.readings()[0].value);
 
         // Updates every 10s: not due before 30s, the data is kept.
         for elapsed in [10, 20] {
@@ -522,12 +668,146 @@ mod tests {
                 sensor.finish(deadline()).await,
                 "{elapsed}s"
             );
-            assert_eq!("1", sensor.get_message().unwrap().value);
+            assert_eq!("1", sensor.readings()[0].value);
         }
 
         // An update slightly early still runs it.
         sensor.start(t0 + Duration::from_millis(29_900));
         assert_eq!(Outcome::Updated, sensor.finish(deadline()).await);
-        assert_eq!("2", sensor.get_message().unwrap().value);
+        assert_eq!("2", sensor.readings()[0].value);
+    }
+
+    async fn readings_of(code: &str) -> Result<Vec<Reading>, Outcome> {
+        let mut sensor = sensor(code, Duration::from_secs(5));
+        match run(&mut sensor).await {
+            Outcome::Updated => Ok(sensor.readings().to_vec()),
+            outcome => Err(outcome),
+        }
+    }
+
+    #[tokio::test]
+    async fn several_values() {
+        let readings = readings_of(
+            r#"
+                lunasense.add{ id = "a", name = "A", value = 1.5, unit = "%" }
+                lunasense.add{ id = "b", value = 42, class = "temperature", unit = "°C" }
+                lunasense.add{ id = "c", value = "text" }
+                lunasense.add{ id = "d", value = true, state_class = "none" }
+                lunasense.add{ id = "e", value = 7, state_class = "total_increasing" }
+                lunasense.add{ id = "skipped", value = nil }
+                sensor.values[#sensor.values + 1] = { id = "f", value = 0.1 + 0.2 }
+            "#,
+        )
+        .await
+        .unwrap();
+
+        let summary: Vec<(&str, &str, &str, Option<&str>)> = readings
+            .iter()
+            .map(|r| {
+                (
+                    r.id.as_str(),
+                    r.value.as_str(),
+                    r.class.as_str(),
+                    r.state_class.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            vec![
+                ("a", "1.5", "None", Some("measurement")),
+                ("b", "42", "temperature", Some("measurement")),
+                ("c", "text", "None", None),
+                ("d", "ON", "None", None),
+                ("e", "7", "None", Some("total_increasing")),
+                ("f", "0.3", "None", Some("measurement")),
+            ],
+            summary
+        );
+        assert_eq!("A", readings[0].name);
+        // The name defaults to the id.
+        assert_eq!("b", readings[1].name);
+    }
+
+    #[tokio::test]
+    async fn no_value_is_not_an_error() {
+        // A collector for hardware that is not present.
+        assert_eq!(Ok(vec![]), readings_of("local nothing = true").await);
+    }
+
+    #[tokio::test]
+    async fn invalid_values_are_rejected() {
+        for code in [
+            "lunasense.add{ id = 'a b', value = 1 }",
+            "lunasense.add{ id = 'a', value = 1 } lunasense.add{ id = 'a', value = 2 }",
+            "lunasense.add{ value = 1 }",
+            "lunasense.add{ id = 'a', value = 1, state_class = 'average' }",
+            "lunasense.add{ id = 'a', value = 1 / 0 }",
+            "lunasense.add{ id = 'a', value = {} }",
+            "lunasense.add{ id = 'a', value = 1, unit = 5 }",
+            "sensor.values = 'x'",
+            "sensor.values[1] = 5",
+            "sensor.value = 1 lunasense.add{ id = 'a', value = 1 }",
+            "for i = 1, 1001 do lunasense.add{ id = 'v' .. i, value = i } end",
+        ] {
+            assert_eq!(Err(Outcome::Failed), readings_of(code).await, "{code}");
+        }
+        // The limit itself is accepted.
+        let code = "for i = 1, 1000 do lunasense.add{ id = 'v' .. i, value = i } end";
+        assert_eq!(1000, readings_of(code).await.unwrap().len());
+    }
+
+    #[tokio::test]
+    async fn prelude_helpers() {
+        let readings = readings_of(
+            r#"
+                local dir = os.getenv("TMPDIR") or "/tmp"
+                assert(lunasense.read("/nonexistent") == nil)
+                assert(lunasense.number("/nonexistent") == nil)
+                assert(lunasense.read("/proc/sys/kernel/ostype") == "Linux")
+                assert(lunasense.number("/proc/sys/kernel/pid_max") > 0)
+                local count = 0
+                for _ in lunasense.lines("/nonexistent") do count = count + 1 end
+                assert(count == 0)
+                for _ in lunasense.lines("/proc/self/status") do count = count + 1 end
+                assert(count > 5)
+                assert(#lunasense.list("/nonexistent") == 0)
+                local entries = lunasense.list("/proc/sys/kernel")
+                for i = 2, #entries do assert(entries[i - 1] < entries[i]) end
+                assert(lunasense.id("Disk", "nvme0n1p1", "read/s") == "disk_nvme0n1p1_read_s")
+                assert(lunasense.run("echo hi") == "hi\n")
+                assert(lunasense.run("exit 3") == nil)
+                assert(lunasense.round(2.345, 2) == 2.35 and lunasense.round(nil) == nil)
+                -- Rates: nil on the first call and after a counter reset.
+                assert(lunasense.rate("k", 100) == nil)
+                local t = lunasense.time()
+                while lunasense.time() - t < 0.05 do end
+                local rate = lunasense.rate("k", 200)
+                assert(rate > 100 and rate < 2000, rate)
+                assert(lunasense.rate("k", 50) == nil)
+                assert(lunasense.ratio("r", 10, 100) == nil)
+                assert(lunasense.ratio("r", 30, 200) == 20)
+                sensor.value = "ok"
+                sensor.id = "ok"
+            "#,
+        )
+        .await
+        .unwrap();
+        assert_eq!("ok", readings[0].value);
+    }
+
+    #[tokio::test]
+    async fn rates_survive_between_runs() {
+        let code = r#"
+            runs = (runs or 0) + 1
+            lunasense.add{ id = "rate", value = lunasense.rate("counter", runs * 1000) }
+        "#;
+        let mut sensor = sensor(code, Duration::from_secs(5));
+
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        assert!(sensor.readings().is_empty(), "no rate on the first run");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        let rate: f64 = sensor.readings()[0].value.parse().unwrap();
+        assert!(rate > 1000.0 && rate < 20000.0, "{rate}");
     }
 }

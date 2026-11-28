@@ -2,7 +2,7 @@
 #
 # Every option can be overridden by an environment variable:
 # LUNASENSE_ followed by the option name in upper case, '-' replaced by '_'.
-# Example: LUNASENSE_MQTT_BROKER=192.168.1.10 LUNASENSE_SENSORS=cpu_load,total_memory
+# Example: LUNASENSE_MQTT_BROKER=192.168.1.10 LUNASENSE_SENSORS=cpu,meminfo
 
 # MQTT broker address (required).
 mqtt-broker = "localhost"
@@ -35,9 +35,26 @@ mqtt-broker = "localhost"
 #mqtt-client-cert = "client.pem"
 #mqtt-client-key = "client.key"
 
-# Enabled sensors: the names of the Lua scripts in sensors-path.
+# Enabled sensors: the names of the Lua scripts in sensors-path. They port
+# the collectors of Prometheus node_exporter, the README lists all of them.
 # Default: []
-#sensors = ["cpu_load", "total_memory"]
+sensors = [
+	"cpu",              # CPU usage per mode and per core
+	"cpufreq",          # CPU frequency
+	"loadavg",          # load average
+	"meminfo",          # memory
+	"swap",             # swap devices
+	"pressure",         # CPU, IO and memory pressure stall
+	"filesystem",       # space used per mount point
+	"diskstats",        # disk throughput and busy time
+	"netdev",           # network throughput per interface
+	"hwmon",            # temperatures, fans, voltages
+	"thermal_zone",     # thermal zones
+	"powersupplyclass", # batteries and AC adapters
+	"systemd",          # units states, failed units
+	"uname",            # kernel
+	"os",               # distribution
+]
 
 # Directory of the sensor Lua scripts.
 # A relative path starts from the directory of this file.

@@ -16,7 +16,7 @@ LUNASENSE=$ROOT/target/debug/lunasense
 
 rm -rf "$W"
 mkdir -p "$W/sensors"
-cp "$ROOT/default/sensors/cpu_load.lua" "$ROOT/default/sensors/total_memory.lua" "$W/sensors/"
+cp "$T/sensors/cpu_load.lua" "$T/sensors/total_memory.lua" "$W/sensors/"
 chmod 755 "$W/sensors"
 chmod 644 "$W"/sensors/*.lua
 bash "$T/certs.sh" "$W/certs" || exit 1
@@ -267,7 +267,7 @@ lunasense 9
 show_broker
 
 scenario "sensor.period" \
-    "update-period 2s: every_update published every 2s, slow (period 30) once, expire_after and expiry 90 for slow, 60 for the other"
+    "update-period 2s: every_update published every 2s without retain, slow (period 30) once with retain (R), expire_after and expiry 90 for slow, 60 for the other"
 sensor_script every_update ""
 sensor_script slow "sensor.period = 30"
 broker $PORT
@@ -276,6 +276,31 @@ config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "client-id = 'pc'"
 lunasense 9
 show_broker
 grep -o '"name":"pc [A-Za-z_]*"\|"expire_after":[0-9]*' "$W/broker.log" | paste - - | sed 's/^/  discovery: /'
+
+# Default sensors
+
+scenario "every default sensor with --try" "no ERROR, the number of values of each collector on this machine"
+"$LUNASENSE" --try "$ROOT"/default/sensors/*.lua > "$W/try.log" 2>&1
+echo "  exit code $?, $(grep -c '^== ' "$W/try.log") sensors, $(grep -vc '^== ' "$W/try.log") values"
+grep "ERROR" "$W/try.log" | sed 's/^/  /'
+grep '^== ' "$W/try.log" | sed -E 's/== (.*) \(([0-9]+) values\)/\1 \2/' | paste -sd' ' | fold -s -w 120 | sed 's/^/  /'
+
+scenario "every default sensor in the daemon, with Home Assistant" \
+    "no warning; each value registered once, rates too, without waiting for the next periodic registration"
+mkdir -p "$W/all"
+cp -r "$ROOT/default/sensors" "$W/all/"
+chmod 755 "$W/all/sensors"
+chmod 644 "$W"/all/sensors/*.lua
+all_sensors=$(cd "$ROOT/default/sensors" && ls ./*.lua | sed "s|^\./||;s|\.lua$||;s|.*|'&'|" | paste -sd,)
+printf '%s\n' "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "client-id = 'pc'" "homeassistant = true" \
+    "update-period = 2" "sensors = [$all_sensors]" > "$W/all/config.toml"
+chmod 600 "$W/all/config.toml"
+broker $PORT
+timeout -s INT 7 "$LUNASENSE" -c "$W/all/config.toml" 2>&1 | grep -v "Loading sensor" | show_msm
+stop_broker
+awk '$1 == "PUBLISH" { print $4 }' "$W/broker.log" > "$W/topics.log"
+echo "  registered: $(grep -c '^homeassistant/sensor/' "$W/topics.log") ($(grep '^homeassistant/sensor/' "$W/topics.log" | sort -u | wc -l) distinct)," \
+    "value topics: $(grep '^lunasense/pc/' "$W/topics.log" | grep -vc '/state$' | xargs) messages, $(grep '^lunasense/pc/' "$W/topics.log" | grep -v '/state$' | sort -u | wc -l) distinct"
 
 # Configuration errors
 

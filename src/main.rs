@@ -21,6 +21,7 @@ const DEFAULT_CONFIG_PATH: &str = "/etc/lunasense/config.toml";
 async fn main() -> ExitCode {
     let config_path = match cli::parse(std::env::args().skip(1)) {
         Ok(cli::Command::Run { config }) => config,
+        Ok(cli::Command::Try { scripts }) => return try_scripts(&scripts).await,
         Ok(cli::Command::Help) => {
             println!("{}", cli::USAGE);
             return ExitCode::SUCCESS;
@@ -68,5 +69,107 @@ async fn main() -> ExitCode {
             log::error!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Runs sensor scripts twice, so that the rates have a value, and prints
+/// the values of the second run.
+async fn try_scripts(paths: &[String]) -> ExitCode {
+    use std::io::Write;
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    logger::init(1);
+
+    let timeout = Duration::from_secs(5);
+    let mut sensors = Vec::new();
+    for path in paths {
+        let name = std::path::Path::new(path)
+            .file_stem()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.clone());
+        let code = match std::fs::read_to_string(path) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("Cannot read {path}: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        match sensor::Sensor::new(
+            name,
+            code,
+            "lunasense",
+            "try",
+            Duration::from_secs(1),
+            timeout,
+        ) {
+            Ok(sensor) => sensors.push(sensor),
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    // A closed output (`| head`) stops the printing, it is not an error.
+    let mut out = std::io::stdout().lock();
+    let mut failed = false;
+    for round in 0..2 {
+        if round > 0 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        let now = Instant::now();
+        for sensor in &mut sensors {
+            sensor.start(now);
+        }
+        for sensor in &mut sensors {
+            let outcome = sensor.finish(now + timeout).await;
+            if round == 0 {
+                continue;
+            }
+
+            if writeln!(
+                out,
+                "== {} ({} values)",
+                sensor.name(),
+                sensor.readings().len()
+            )
+            .is_err()
+            {
+                return ExitCode::SUCCESS;
+            }
+            if outcome == sensor::Outcome::Failed {
+                failed = true;
+                continue;
+            }
+            for reading in sensor.readings() {
+                let line = writeln!(
+                    out,
+                    "{:<40} {:>16} {:<8} {:<20} {}",
+                    reading.id,
+                    reading.value,
+                    reading.unit.as_deref().unwrap_or(""),
+                    format!(
+                        "{}{}",
+                        reading.class,
+                        reading
+                            .state_class
+                            .as_deref()
+                            .map(|class| format!(", {class}"))
+                            .unwrap_or_default()
+                    ),
+                    reading.name
+                );
+                if line.is_err() {
+                    return ExitCode::SUCCESS;
+                }
+            }
+        }
+    }
+
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
 }

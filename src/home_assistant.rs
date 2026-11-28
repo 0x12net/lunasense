@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::configuration::Configuration;
 use crate::message::Message;
-use crate::sensor::SensorData;
+use crate::sensor::Reading;
 
 /// Minimum time after which Home Assistant marks values as unavailable.
 pub const DEFAULT_EXPIRE_AFTER: u64 = 60;
@@ -26,6 +26,8 @@ struct Descriptor<'a> {
     device_class: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     unit_of_measurement: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_class: Option<&'a str>,
     device: DeviceDescriptor<'a>,
     expire_after: u64,
     state_topic: &'a str,
@@ -84,13 +86,14 @@ impl Discovery {
 
     /// Registers a sensor whose values are published on `state_topic`
     /// every `period`.
-    pub fn sensor(&self, data: &SensorData, state_topic: &str, period: Duration) -> Message {
-        let unique_id = format!("{}_{}", self.client_id, data.id);
+    pub fn sensor(&self, reading: &Reading, state_topic: &str, period: Duration) -> Message {
+        let unique_id = format!("{}_{}", self.client_id, reading.id);
 
         let descriptor = Descriptor {
-            name: format!("{} {}", self.client_id, data.name),
-            device_class: device_class(&data.class),
-            unit_of_measurement: data.unit.as_deref(),
+            name: format!("{} {}", self.client_id, reading.name),
+            device_class: device_class(&reading.class),
+            unit_of_measurement: reading.unit.as_deref(),
+            state_class: reading.state_class.as_deref(),
             device: self.device(),
             expire_after: self.expire_after(period),
             state_topic,
@@ -106,6 +109,7 @@ impl Discovery {
             name: format!("{} State", self.client_id),
             device_class: Some("connectivity"),
             unit_of_measurement: None,
+            state_class: None,
             device: self.device(),
             expire_after: self.expire_after,
             state_topic,
@@ -132,13 +136,13 @@ mod tests {
         }
     }
 
-    fn data(class: &str, unit: Option<&str>) -> SensorData {
-        SensorData {
+    fn data(class: &str, unit: Option<&str>) -> Reading {
+        Reading {
             name: "Total memory".to_string(),
             id: "total_mem".to_string(),
             class: class.to_string(),
             unit: unit.map(str::to_string),
-            period: None,
+            state_class: Some("measurement".to_string()),
             value: "1".to_string(),
         }
     }
@@ -162,6 +166,7 @@ mod tests {
         assert_eq!("pc", json["device"]["identifiers"]);
         assert!(json.get("device_class").is_none());
         assert_eq!(60, json["expire_after"]);
+        assert_eq!("measurement", json["state_class"]);
     }
 
     #[test]

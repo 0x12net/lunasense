@@ -30,7 +30,7 @@ trap cleanup EXIT
 
 rm -rf "$W"
 mkdir -p "$W/broker" "$W/sensors"
-cp "$ROOT/default/sensors/cpu_load.lua" "$ROOT/default/sensors/total_memory.lua" "$W/sensors/"
+cp "$T/sensors/cpu_load.lua" "$T/sensors/total_memory.lua" "$W/sensors/"
 chmod 755 "$W/sensors"
 chmod 644 "$W"/sensors/*.lua
 

@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use crate::home_assistant::{DEFAULT_EXPIRE_AFTER, Discovery};
 use crate::message::Message;
 use crate::mqtt;
 use crate::permissions;
-use crate::sensor::{Outcome, Sensor};
+use crate::sensor::{MAX_READINGS, Outcome, Sensor};
 use crate::tls;
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -33,6 +34,12 @@ pub struct Daemon {
     discovery: Discovery,
     /// Messages are dropped because the MQTT queue is full.
     dropping: bool,
+    /// The sensor publishing each id.
+    owners: HashMap<String, String>,
+    /// (sensor, id) of the duplicate ids already warned.
+    warned_duplicates: HashSet<(String, String)>,
+    /// Ids registered on Home Assistant.
+    registered: HashSet<String>,
 }
 
 impl Daemon {
@@ -90,6 +97,9 @@ impl Daemon {
             mqtt_options: Some(mqtt_options),
             sensors,
             dropping: false,
+            owners: HashMap::new(),
+            warned_duplicates: HashSet::new(),
+            registered: HashSet::new(),
         })
     }
 
@@ -108,8 +118,10 @@ impl Daemon {
             self.config.broker_port()
         );
 
-        // Room for a whole cycle of messages.
-        let capacity = (self.sensors.len() * 2 + 4).max(10);
+        // Room for whole cycles of messages: a sensor can have up to
+        // MAX_READINGS values, each with its Home Assistant registration.
+        // The queue only allocates what it holds.
+        let capacity = (self.sensors.len() * 2 * MAX_READINGS).clamp(1024, 100_000);
         let options = self
             .mqtt_options
             .take()
@@ -190,21 +202,58 @@ impl Daemon {
                 continue;
             }
 
-            // A sensor not due this time is registered with its last data.
-            if register {
-                if let (Some(data), Some(topic)) = (sensor.data(), sensor.topic()) {
-                    messages.push(self.discovery.sensor(data, &topic, sensor.period()));
+            // Two sensors publishing the same id would overwrite each other:
+            // an id belongs to the first sensor publishing it.
+            let mut owned = Vec::new();
+            for reading in sensor.readings() {
+                let owner = self
+                    .owners
+                    .entry(reading.id.clone())
+                    .or_insert_with(|| sensor.name().to_string());
+                if owner == sensor.name() {
+                    owned.push(reading);
+                } else if self
+                    .warned_duplicates
+                    .insert((sensor.name().to_string(), reading.id.clone()))
+                {
+                    warn!(
+                        "Sensor {} publishes the id '{}' of sensor {owner}, this value is skipped",
+                        sensor.name(),
+                        reading.id
+                    );
+                }
+            }
+            let readings = owned.into_iter();
+
+            // All the values are registered again periodically, a sensor not
+            // due this time with its last values. A new value (a rate after
+            // its first run, a new device) is registered right away.
+            if self.config.homeassistant {
+                for reading in readings.clone() {
+                    if register || !self.registered.contains(&reading.id) {
+                        let topic = sensor.topic(reading);
+                        messages.push(self.discovery.sensor(reading, &topic, sensor.period()));
+                        self.registered.insert(reading.id.clone());
+                    }
                 }
             }
 
             // Only new values: an old one would look fresh.
             if outcome == Outcome::Updated {
-                let expire_after = self.discovery.expire_after(sensor.period());
                 // Values older than their Home Assistant expiration are useless.
-                messages.extend(sensor.get_message().map(|message| Message {
-                    expiry: u32::try_from(expire_after).ok(),
-                    ..message
-                }));
+                let expiry = u32::try_from(self.discovery.expire_after(sensor.period())).ok();
+                // A sensor running less often than the updates is retained:
+                // a restarted subscriber gets its value without waiting for
+                // the next run. With MQTT 5 the broker drops it once expired.
+                let retain = sensor.period() > Duration::from_secs(self.config.update_period);
+                for reading in readings {
+                    messages.push(Message {
+                        topic: sensor.topic(reading),
+                        value: reading.value.clone(),
+                        retain,
+                        expiry,
+                    });
+                }
             }
         }
 

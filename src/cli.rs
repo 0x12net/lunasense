@@ -2,9 +2,11 @@
 
 pub const USAGE: &str = "\
 Usage: lunasense [OPTIONS]
+       lunasense --try <SCRIPT>...
 
 Options:
   -c, --config <PATH>  Configuration file [env: LUNASENSE_CONFIG] [default: /etc/lunasense/config.toml]
+      --try <SCRIPT>   Run sensor scripts twice, 1 second apart, and print their values
   -h, --help           Print help
   -V, --version        Print version
 
@@ -15,6 +17,10 @@ pub enum Command {
     /// Run the daemon, with the configuration path given by `--config`.
     Run {
         config: Option<String>,
+    },
+    /// Run sensor scripts and print their values.
+    Try {
+        scripts: Vec<String>,
     },
     Help,
     Version,
@@ -28,6 +34,16 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
         let path = match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
+            "--try" => {
+                let scripts: Vec<String> = args.collect();
+                if scripts.is_empty() {
+                    return Err(String::from("--try requires at least one script"));
+                }
+                if config.is_some() {
+                    return Err(String::from("--try does not use --config"));
+                }
+                return Ok(Command::Try { scripts });
+            }
             "-c" | "--config" => args
                 .next()
                 .ok_or_else(|| format!("{arg} requires a path"))?,
@@ -68,6 +84,18 @@ mod tests {
         assert_eq!(run(Some("a.toml")), parse_args(&["-c", "a.toml"]));
         assert_eq!(run(Some("a.toml")), parse_args(&["--config", "a.toml"]));
         assert_eq!(run(Some("a.toml")), parse_args(&["--config=a.toml"]));
+    }
+
+    #[test]
+    fn try_scripts() {
+        assert_eq!(
+            Ok(Command::Try {
+                scripts: vec!["a.lua".to_string(), "b.lua".to_string()]
+            }),
+            parse_args(&["--try", "a.lua", "b.lua"])
+        );
+        assert!(parse_args(&["--try"]).is_err());
+        assert!(parse_args(&["-c", "a.toml", "--try", "a.lua"]).is_err());
     }
 
     #[test]

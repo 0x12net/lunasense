@@ -1,0 +1,63 @@
+-- netdev: bytes, packets, errors and drops per second received and transmitted by each network interface
+-- Source: /proc/net/dev
+-- Settings
+local netdev_path = "/proc/net/dev"
+-- Lua patterns of interfaces to ignore, e.g. { "^veth", "^lo$" }; node_exporter has none by default.
+local device_exclude = {}
+-- Lua patterns of interfaces to keep (all when empty); exclusive with device_exclude in node_exporter.
+local device_include = {}
+
+local function matches(name, patterns)
+	for _, pattern in ipairs(patterns) do
+		if name:find(pattern) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Columns of /proc/net/dev after the interface name
+local fields = {
+	{ 1, "rx_bytes", "received", "B/s", "data_rate" },
+	{ 2, "rx_packets", "received packets", "/s" },
+	{ 3, "rx_errors", "receive errors", "/s" },
+	{ 4, "rx_drops", "receive drops", "/s" },
+	{ 9, "tx_bytes", "transmitted", "B/s", "data_rate" },
+	{ 10, "tx_packets", "transmitted packets", "/s" },
+	{ 11, "tx_errors", "transmit errors", "/s" },
+	{ 12, "tx_drops", "transmit drops", "/s" },
+}
+
+local line_number = 0
+for line in lunasense.lines(netdev_path) do
+	line_number = line_number + 1
+	-- Two header lines
+	if line_number > 2 then
+		local device, rest = line:match("^%s*([^%s:]+):(.*)$")
+		if not device then
+			error("unexpected line in " .. netdev_path .. ": " .. line)
+		end
+		if
+			not matches(device, device_exclude)
+			and (#device_include == 0 or matches(device, device_include))
+		then
+			local values = {}
+			for word in rest:gmatch("%S+") do
+				values[#values + 1] = tonumber(word)
+			end
+			if #values < 16 then
+				error("unexpected line in " .. netdev_path .. ": " .. line)
+			end
+			for _, field in ipairs(fields) do
+				local id = lunasense.id("netdev", device, field[2])
+				lunasense.add({
+					id = id,
+					name = "Network " .. device .. " " .. field[3],
+					value = lunasense.round(lunasense.rate(id, values[field[1]]), 2),
+					unit = field[4],
+					class = field[5],
+				})
+			end
+		end
+	end
+end
