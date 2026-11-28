@@ -2,6 +2,8 @@
 -- Source: /proc/stat
 -- Settings
 local stat_path = "/proc/stat"
+-- Per core usage only up to this many cores (one value per core)
+local max_cores = 256
 
 -- Columns of a "cpu" line of /proc/stat, in USER_HZ ticks.
 -- guest and guest_nice are already counted in user and nice.
@@ -17,6 +19,7 @@ local function total_of(times)
 end
 
 local cores = 0
+local per_core = {}
 for line in lunasense.lines(stat_path) do
 	local cpu, rest = line:match("^cpu(%d*)%s+(.*)$")
 	if cpu then
@@ -48,13 +51,20 @@ for line in lunasense.lines(stat_path) do
 			}
 		else
 			cores = cores + 1
-			lunasense.add{
+			per_core[#per_core + 1] = {
 				id = lunasense.id("cpu", "core" .. cpu, "usage"),
 				name = "CPU core " .. cpu .. " usage",
 				value = lunasense.round(lunasense.ratio("core" .. cpu, busy, total), 1),
 				unit = "%",
 			}
 		end
+	end
+end
+
+-- Published after counting the cores, to stay well below 1000 values on very large machines
+if cores <= max_cores then
+	for _, entry in ipairs(per_core) do
+		lunasense.add(entry)
 	end
 end
 

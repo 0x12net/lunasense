@@ -60,12 +60,35 @@ end
 -- Kept between the runs of the script.
 local previous = {}
 
+-- Number of the current run of the script.
+local run = 0
+
+-- A counter not used during this number of runs is forgotten: its device is
+-- gone (container, USB disk, VPN interface...). Without it the state would
+-- grow forever on machines where devices come and go.
+local KEEP_RUNS = 3
+
+-- Keys already used in each run (the sensor table is new on each run).
+local used = setmetatable({}, { __mode = "k" })
+
 -- Change of a counter since the previous run with the same key, nil on the
--- first run or when the counter went back (reset, wrap).
+-- first run or when the counter went back (reset, wrap). A key used again in
+-- the same run is another counter: two devices with the same id after
+-- lunasense.id() keep their own state, in the order they come.
 function lunasense.delta(key, value)
+	local keys = used[sensor]
+	if not keys then
+		keys = {}
+		used[sensor] = keys
+	end
+	local count = (keys[key] or 0) + 1
+	keys[key] = count
+	if count > 1 then
+		key = key .. "\0" .. count
+	end
 	local last = previous[key]
 	local now = lunasense.time()
-	previous[key] = { value = value, time = now }
+	previous[key] = { value = value, time = now, run = run }
 	if value == nil or last == nil or value < last.value then
 		return nil, nil
 	end
@@ -102,9 +125,41 @@ function lunasense.round(value, digits)
 	return math.floor(value * factor + 0.5) / factor
 end
 
--- Adds a value to sensor.values.
+-- Ids already added to each sensor.values table (a new one on each run).
+local added = setmetatable({}, { __mode = "k" })
+
+-- Adds a value to sensor.values. An id already added gets a suffix (_2,
+-- _3, ...): two devices can give the same id after lunasense.id().
 -- lunasense.add{ id = "load1", name = "Load 1m", value = 0.42 }
 function lunasense.add(entry)
-	sensor.values[#sensor.values + 1] = entry
+	local values = sensor.values
+	local ids = added[values]
+	if not ids then
+		ids = {}
+		added[values] = ids
+	end
+	local id = entry.id
+	if type(id) == "string" then
+		if ids[id] then
+			local n = 2
+			while ids[id .. "_" .. n] do
+				n = n + 1
+			end
+			id = id .. "_" .. n
+			entry.id = id
+		end
+		ids[id] = true
+	end
+	values[#values + 1] = entry
 	return entry
+end
+
+-- Called by the daemon after each run of the script, not given to it.
+return function()
+	run = run + 1
+	for key, entry in pairs(previous) do
+		if run - entry.run > KEEP_RUNS then
+			previous[key] = nil
+		end
+	end
 end

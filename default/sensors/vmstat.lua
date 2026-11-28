@@ -13,11 +13,23 @@ for line in lunasense.lines(vmstat_path) do
 		error("unexpected line in " .. vmstat_path .. ": " .. line)
 	end
 	if selected(field) then
-		lunasense.add{
-			id = lunasense.id("vmstat", field),
-			name = "VM " .. field,
-			value = lunasense.round(lunasense.rate(field, tonumber(value)), 1),
-			unit = "/s",
-		}
+		local rate = lunasense.rate(field, tonumber(value))
+		if field:find("^pgpg") then
+			-- pgpgin and pgpgout count KiB, not pages
+			lunasense.add{
+				id = lunasense.id("vmstat", field),
+				name = "VM " .. field,
+				value = rate and lunasense.round(rate * 1024),
+				unit = "B/s",
+				class = "data_rate",
+			}
+		else
+			lunasense.add{
+				id = lunasense.id("vmstat", field),
+				name = "VM " .. field,
+				value = lunasense.round(rate, 1),
+				unit = "/s",
+			}
+		end
 	end
 end

@@ -5,8 +5,9 @@
 local edac_dir = "/sys/devices/system/edac/mc"
 local max_values = 1000
 
--- Error counts are published as totals (they only grow until the next boot): a rate
--- of rare events is almost always 0 and would hide them.
+-- Error counts are published as totals (they only grow until the next boot), a deliberate
+-- exception to the rule of rates for counters: a rate of rare events is almost always 0 and
+-- would hide them.
 local function add(id, name, value)
 	if value and #sensor.values < max_values then
 		lunasense.add{ id = id, name = name, value = value, state_class = "total_increasing" }

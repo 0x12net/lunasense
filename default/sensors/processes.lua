@@ -4,6 +4,8 @@
 local proc_dir = "/proc"
 -- Reading every thread is what node_exporter does; false counts the threads without their states (cheaper)
 local thread_states = true
+-- Thread states only up to this many threads: reading every thread takes seconds on very large systems
+local max_thread_states = 10000
 
 local state_names = {
 	R = "running", S = "sleeping", D = "disk_sleep", Z = "zombie", T = "stopped",
@@ -33,23 +35,30 @@ end
 
 local pids, threads = 0, 0
 local states, tstates = {}, {}
+local seen_pids = {}
 for _, name in ipairs(lunasense.list(proc_dir)) do
 	if name:find("^%d+$") then
 		local state, count = parse_stat(proc_dir .. "/" .. name .. "/stat")
 		if state then
 			pids = pids + 1
+			seen_pids[#seen_pids + 1] = name
 			threads = threads + (count or 0)
 			local key = state_names[state] or "other"
 			states[key] = (states[key] or 0) + 1
-			if thread_states then
-				local task_dir = proc_dir .. "/" .. name .. "/task"
-				for _, tid in ipairs(lunasense.list(task_dir)) do
-					local tstate = parse_stat(task_dir .. "/" .. tid .. "/stat")
-					if tstate then
-						local tkey = state_names[tstate] or "other"
-						tstates[tkey] = (tstates[tkey] or 0) + 1
-					end
-				end
+		end
+	end
+end
+
+-- Thread states: one stat file per thread, only when the thread count (from num_threads) is moderate
+thread_states = thread_states and threads <= max_thread_states
+if thread_states then
+	for _, name in ipairs(seen_pids) do
+		local task_dir = proc_dir .. "/" .. name .. "/task"
+		for _, tid in ipairs(lunasense.list(task_dir)) do
+			local tstate = parse_stat(task_dir .. "/" .. tid .. "/stat")
+			if tstate then
+				local tkey = state_names[tstate] or "other"
+				tstates[tkey] = (tstates[tkey] or 0) + 1
 			end
 		end
 	end

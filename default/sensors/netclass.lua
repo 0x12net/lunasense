@@ -2,8 +2,9 @@
 -- Source: /sys/class/net/<interface>/{operstate,carrier,speed,mtu}
 -- Settings
 local net_dir = "/sys/class/net"
--- Lua patterns of interfaces to ignore, e.g. { "^veth" }; node_exporter ignores none by default ("^$").
-local device_exclude = {}
+-- Lua patterns of interfaces to ignore. node_exporter ignores none by default ("^$"); the container
+-- interfaces (Docker, Calico, Cilium/LXC) are excluded here so that container hosts stay well below 1000 values.
+local device_exclude = { "^veth", "^cali", "^lxc" }
 
 local function excluded(name)
 	for _, pattern in ipairs(device_exclude) do

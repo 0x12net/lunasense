@@ -4,6 +4,10 @@
 local mountstats_path = "/proc/self/mountstats"
 -- Filesystem types with statistics
 local fs_types = { nfs = true, nfs4 = true }
+-- Lua patterns of mount points to ignore: Kubernetes volumes (node_exporter has no such default)
+local mount_exclude = { "^/var/lib/kubelet/" }
+-- At most this many mounts (8 values each), e.g. with automounted home directories
+local max_mounts = 50
 
 -- Mount points escape spaces, tabs, newlines and backslashes as \ooo
 local function unescape(text)
@@ -18,8 +22,13 @@ for line in lunasense.lines(mountstats_path) do
 	local mount_point, fs_type = line:match("^device .- mounted on (.-) with fstype (%S+)")
 	if mount_point then
 		current = nil
-		if fs_types[fs_type] and line:find("statvers=") then
-			current = { mount_point = unescape(mount_point), ops = {} }
+		mount_point = unescape(mount_point)
+		local excluded = false
+		for _, pattern in ipairs(mount_exclude) do
+			excluded = excluded or mount_point:find(pattern) ~= nil
+		end
+		if fs_types[fs_type] and line:find("statvers=") and not excluded and #mounts < max_mounts then
+			current = { mount_point = mount_point, ops = {} }
 			mounts[#mounts + 1] = current
 		end
 	elseif current then

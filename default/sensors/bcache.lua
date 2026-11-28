@@ -38,6 +38,19 @@ local function add_rate(id, name, counter, unit, class, digits)
 	}
 end
 
+-- Byte counters bcache prints only "human readable" ("512.3G": steps of 0.1 GiB): a rate over
+-- 10 s would alternate between 0 and spikes, so they are published as totals.
+local function add_total(id, name, bytes)
+	lunasense.add{
+		id = id,
+		name = name,
+		value = lunasense.round(bytes),
+		unit = "B",
+		class = "data_size",
+		state_class = "total_increasing",
+	}
+end
+
 for _, uuid in ipairs(lunasense.list(bcache_path)) do
 	local set = bcache_path .. "/" .. uuid
 	-- Cache sets are directories named by their UUID (not "register", "pendings_cleanup"...)
@@ -90,8 +103,8 @@ for _, uuid in ipairs(lunasense.list(bcache_path)) do
 						and lunasense.round(100 * hits_delta / (hits_delta + misses_delta), 1) or nil,
 					unit = "%",
 				}
-				add_rate(key(entry, "bypassed"), name .. " " .. entry .. " bypassed",
-					dehumanize(lunasense.read(stats .. "bypassed")), "B/s", "data_rate")
+				add_total(key(entry, "bypassed"), name .. " " .. entry .. " bypassed",
+					dehumanize(lunasense.read(stats .. "bypassed")))
 				lunasense.add{
 					id = key(entry, "dirty_data"),
 					name = name .. " " .. entry .. " dirty data",
@@ -109,10 +122,10 @@ for _, uuid in ipairs(lunasense.list(bcache_path)) do
 				}
 			elseif entry:find("^cache%d+$") then
 				-- Cache device: data written to the cache, IO errors (decayed count, a gauge)
-				add_rate(key(entry, "written"), name .. " " .. entry .. " written",
-					dehumanize(lunasense.read(path .. "/written")), "B/s", "data_rate")
-				add_rate(key(entry, "metadata_written"), name .. " " .. entry .. " metadata written",
-					dehumanize(lunasense.read(path .. "/metadata_written")), "B/s", "data_rate")
+				add_total(key(entry, "written"), name .. " " .. entry .. " written",
+					dehumanize(lunasense.read(path .. "/written")))
+				add_total(key(entry, "metadata_written"), name .. " " .. entry .. " metadata written",
+					dehumanize(lunasense.read(path .. "/metadata_written")))
 				lunasense.add{
 					id = key(entry, "io_errors"),
 					name = name .. " " .. entry .. " IO errors",

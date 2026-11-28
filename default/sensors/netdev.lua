@@ -2,9 +2,10 @@
 -- Source: /proc/net/dev
 -- Settings
 local netdev_path = "/proc/net/dev"
--- Lua patterns of interfaces to ignore, e.g. { "^veth", "^lo$" }; node_exporter has none by default.
-local device_exclude = {}
--- Lua patterns of interfaces to keep (all when empty); exclusive with device_exclude in node_exporter.
+-- Lua patterns of interfaces to ignore. node_exporter has no such default: container interfaces
+-- (Docker veth, Calico cali, LXC/Cilium lxc) would give 8 values each on container hosts.
+local device_exclude = { "^veth", "^cali", "^lxc" }
+-- Lua patterns of interfaces to keep (all when empty); device_exclude still applies.
 local device_include = {}
 
 local function matches(name, patterns)

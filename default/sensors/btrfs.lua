@@ -20,12 +20,14 @@ for _, uuid in ipairs(lunasense.list(btrfs_path)) do
 	local fs = btrfs_path .. "/" .. uuid
 	-- Filesystems are directories named by their UUID ("features" is not one)
 	if uuid:find("^%x+%-%x+%-%x+%-%x+%-%x+$") then
+		-- Ids from the UUID prefix: labels may repeat (cloned or backup disks); the label is in the names.
+		local short = uuid:sub(1, 8)
 		local label = lunasense.read(fs .. "/label")
 		if label == nil or label == "" then
-			label = uuid:sub(1, 8)
+			label = short
 		end
 		local function key(...)
-			return lunasense.id("btrfs", label, ...)
+			return lunasense.id("btrfs", short, ...)
 		end
 		local name = "Btrfs " .. label
 

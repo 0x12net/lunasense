@@ -4,6 +4,8 @@
 local kstat_path = "/proc/spl/kstat/zfs"
 -- Per dataset read/write rates (2 values per dataset)
 local datasets = true
+-- At most this many datasets (2 values each): Docker or LXD on ZFS create one dataset per layer or container
+local max_datasets = 100
 
 -- kstat "name type data" tables, after two header lines
 local function kstat(path)
@@ -58,6 +60,8 @@ if arc.size then
 	end
 end
 
+local dataset_count = 0
+local dataset_ids = {}
 for _, pool in ipairs(lunasense.list(kstat_path)) do
 	local path = kstat_path .. "/" .. pool
 	local state = lunasense.read(path .. "/state")
@@ -95,11 +99,18 @@ for _, pool in ipairs(lunasense.list(kstat_path)) do
 
 		if datasets then
 			for _, file in ipairs(lunasense.list(path)) do
-				if file:find("^objset%-") then
+				if file:find("^objset%-") and dataset_count < max_datasets then
 					local objset = kstat(path .. "/" .. file)
 					local dataset = objset.dataset_name
 					if type(dataset) == "string" and objset.nread then
+						dataset_count = dataset_count + 1
 						local id = lunasense.id("zfs", "dataset", dataset)
+						-- "tank/a.b" and "tank/a_b" give the same id: the objset number keeps the
+						-- second one (and its rates) apart
+						if dataset_ids[id] then
+							id = lunasense.id(id, file:match("^objset%-(.*)$"))
+						end
+						dataset_ids[id] = true
 						add_rate(id .. "_read", "ZFS dataset " .. dataset .. " read", objset.nread, "B/s", "data_rate")
 						add_rate(id .. "_write", "ZFS dataset " .. dataset .. " write", objset.nwritten, "B/s", "data_rate")
 					end

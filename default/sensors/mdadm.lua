@@ -9,14 +9,7 @@ for line in lunasense.lines(mdstat_path) do
 	lines[#lines + 1] = line
 end
 
--- RAID personalities from the first line, to tell "raid1" from a component device
-local personalities = {}
 for index, line in ipairs(lines) do
-	if line:find("^Personalities :") then
-		for personality in line:gmatch("%[([^%]]+)%]") do
-			personalities[personality] = true
-		end
-	end
 	-- "md0 : active raid1 sdb1[1] sda1[0]"
 	local device, rest = line:match("^(md[%w_]+)%s*:%s*(.*)$")
 	if device then

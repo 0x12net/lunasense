@@ -2,8 +2,9 @@
 -- Source: tc -s -j qdisc show (iproute2)
 -- Settings
 local tc_command = "tc -s -j qdisc show"
--- Interfaces to ignore (Lua patterns); node_exporter has no device filter by default.
-local device_exclude = {}
+-- Interfaces to ignore (Lua patterns). node_exporter has no such default: container (veth) and
+-- VM (vnet, tap) interfaces would give 8 values each on container and VM hosts.
+local device_exclude = { "^veth", "^vnet", "^tap" }
 -- Kinds of qdisc to ignore: "noqueue" (virtual interfaces) has no queue and counts nothing.
 local kind_exclude = { noqueue = true }
 

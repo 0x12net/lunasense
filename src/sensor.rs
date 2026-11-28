@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use log::*;
-use mlua::{HookTriggers, Lua, Table, Value, VmState};
+use mlua::{Function, HookTriggers, Lua, Table, Value, VmState};
 use tokio::sync::oneshot;
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::time::{Instant, timeout_at};
@@ -42,6 +42,8 @@ pub struct Output {
     pub readings: Vec<Reading>,
     /// Seconds between two runs, the update period if not set.
     pub period: Option<u64>,
+    /// Values over MAX_READINGS, not published.
+    pub dropped: usize,
 }
 
 /// Result of an update for a sensor.
@@ -67,6 +69,9 @@ struct Script {
     name: String,
     code: String,
     timeout: Duration,
+    /// Run after each run of the script: forgets the counters of the
+    /// devices that are gone.
+    end_run: Function,
 }
 
 impl Script {
@@ -97,13 +102,14 @@ impl Script {
             lua.create_function(move |_, ()| Ok(start.elapsed().as_secs_f64()))?,
         )?;
         lua.globals().set("lunasense", lunasense)?;
-        lua.load(PRELUDE).set_name("prelude").exec()?;
+        let end_run: Function = lua.load(PRELUDE).set_name("prelude").eval()?;
 
         Ok(Script {
             lua,
             name,
             code,
             timeout,
+            end_run,
         })
     }
 
@@ -127,7 +133,11 @@ impl Script {
         let sensor = self.lua.create_table()?;
         sensor.set("values", self.lua.create_table()?)?;
         self.lua.globals().set("sensor", sensor)?;
-        self.lua.load(&self.code).set_name(&self.name).exec()?;
+        let result = self.lua.load(&self.code).set_name(&self.name).exec();
+        // Also after a failed run, without the time limit of the script.
+        self.lua.remove_hook();
+        self.end_run.call::<()>(())?;
+        result?;
 
         let sensor: Table = self.lua.globals().get("sensor")?;
         let period: Option<Value> = sensor.get("period")?;
@@ -135,7 +145,7 @@ impl Script {
             .get::<Option<Table>>("values")?
             .ok_or_else(|| error(String::from("sensor.values must be a table")))?;
 
-        let readings = match sensor.get::<Value>("value")? {
+        let mut readings = match sensor.get::<Value>("value")? {
             Value::Nil => readings(&values)?,
             // One value set directly in the sensor table.
             _ if values.raw_len() > 0 => {
@@ -146,9 +156,15 @@ impl Script {
             _ => reading(&sensor, "sensor")?.into_iter().collect(),
         };
 
+        // The first values are kept: losing all of them for a few more on a
+        // big machine (disks, interfaces, mounts) would be worse.
+        let dropped = readings.len().saturating_sub(MAX_READINGS);
+        readings.truncate(MAX_READINGS);
+
         Ok(Output {
             readings,
             period: period.map(parse_period).transpose()?,
+            dropped,
         })
     }
 }
@@ -156,12 +172,6 @@ impl Script {
 /// The entries of `sensor.values`, without those whose value is nil.
 fn readings(values: &Table) -> mlua::Result<Vec<Reading>> {
     let len = values.raw_len();
-    if len > MAX_READINGS {
-        return Err(error(format!(
-            "sensor.values has {len} entries, at most {MAX_READINGS} are allowed"
-        )));
-    }
-
     let mut readings = Vec::with_capacity(len);
     let mut ids = std::collections::HashSet::new();
     for i in 1..=len {
@@ -298,6 +308,8 @@ pub struct Sensor {
     timeout: Duration,
     output: Option<Output>,
     failing: bool,
+    /// The last run had more than MAX_READINGS values.
+    truncated: bool,
     prefix: String,
     client_id: String,
 }
@@ -354,6 +366,7 @@ impl Sensor {
             timeout,
             output: None,
             failing: false,
+            truncated: false,
             prefix: prefix.to_string(),
             client_id: client_id.to_string(),
         })
@@ -444,6 +457,16 @@ impl Sensor {
                     info!("Sensor {} works again", self.name);
                     self.failing = false;
                 }
+                if output.dropped > 0 && !self.truncated {
+                    warn!(
+                        "Sensor {} has {} values, only the first {MAX_READINGS} are published",
+                        self.name,
+                        MAX_READINGS + output.dropped
+                    );
+                } else if output.dropped == 0 && self.truncated {
+                    info!("Sensor {} publishes all its values again", self.name);
+                }
+                self.truncated = output.dropped > 0;
                 self.period = output
                     .period
                     .map(Duration::from_secs)
@@ -738,7 +761,7 @@ mod tests {
     async fn invalid_values_are_rejected() {
         for code in [
             "lunasense.add{ id = 'a b', value = 1 }",
-            "lunasense.add{ id = 'a', value = 1 } lunasense.add{ id = 'a', value = 2 }",
+            "sensor.values = { { id = 'a', value = 1 }, { id = 'a', value = 2 } }",
             "lunasense.add{ value = 1 }",
             "lunasense.add{ id = 'a', value = 1, state_class = 'average' }",
             "lunasense.add{ id = 'a', value = 1 / 0 }",
@@ -747,13 +770,34 @@ mod tests {
             "sensor.values = 'x'",
             "sensor.values[1] = 5",
             "sensor.value = 1 lunasense.add{ id = 'a', value = 1 }",
-            "for i = 1, 1001 do lunasense.add{ id = 'v' .. i, value = i } end",
         ] {
             assert_eq!(Err(Outcome::Failed), readings_of(code).await, "{code}");
         }
-        // The limit itself is accepted.
-        let code = "for i = 1, 1000 do lunasense.add{ id = 'v' .. i, value = i } end";
-        assert_eq!(1000, readings_of(code).await.unwrap().len());
+    }
+
+    #[tokio::test]
+    async fn values_over_the_limit_are_dropped() {
+        let code = "for i = 1, 1500 do lunasense.add{ id = 'v' .. i, value = i } end";
+        let readings = readings_of(code).await.unwrap();
+        assert_eq!(MAX_READINGS, readings.len());
+        assert_eq!("v1000", readings[MAX_READINGS - 1].id);
+    }
+
+    #[tokio::test]
+    async fn add_makes_ids_unique() {
+        let code = r#"
+            lunasense.add{ id = "a", value = 1 }
+            lunasense.add{ id = "a", value = 2 }
+            lunasense.add{ id = "a_2", value = 3 }
+            lunasense.add{ id = "a", value = 4 }
+        "#;
+        let ids: Vec<String> = readings_of(code)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|reading| reading.id)
+            .collect();
+        assert_eq!(vec!["a", "a_2", "a_2_2", "a_3"], ids);
     }
 
     #[tokio::test]
@@ -777,14 +821,19 @@ mod tests {
                 assert(lunasense.run("echo hi") == "hi\n")
                 assert(lunasense.run("exit 3") == nil)
                 assert(lunasense.round(2.345, 2) == 2.35 and lunasense.round(nil) == nil)
-                -- Rates: nil on the first call and after a counter reset.
+                -- Rates: nil on the first run and after a counter reset.
+                -- A new sensor table stands for the next run.
+                local function next_run() sensor = { values = sensor.values } end
                 assert(lunasense.rate("k", 100) == nil)
                 local t = lunasense.time()
                 while lunasense.time() - t < 0.05 do end
+                next_run()
                 local rate = lunasense.rate("k", 200)
                 assert(rate > 100 and rate < 2000, rate)
+                next_run()
                 assert(lunasense.rate("k", 50) == nil)
                 assert(lunasense.ratio("r", 10, 100) == nil)
+                next_run()
                 assert(lunasense.ratio("r", 30, 200) == 20)
                 sensor.value = "ok"
                 sensor.id = "ok"
@@ -809,5 +858,45 @@ mod tests {
         assert_eq!(Outcome::Updated, run(&mut sensor).await);
         let rate: f64 = sensor.readings()[0].value.parse().unwrap();
         assert!(rate > 1000.0 && rate < 20000.0, "{rate}");
+    }
+
+    #[tokio::test]
+    async fn same_rate_key_twice_keeps_two_counters() {
+        let code = r#"
+            runs = (runs or 0) + 1
+            for _, step in ipairs({ 1000, 5 }) do
+                lunasense.add{ id = "x", value = lunasense.delta("x", step * runs) }
+            end
+        "#;
+        let mut sensor = sensor(code, Duration::from_secs(5));
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        let values: Vec<(&str, &str)> = sensor
+            .readings()
+            .iter()
+            .map(|r| (r.id.as_str(), r.value.as_str()))
+            .collect();
+        assert_eq!(vec![("x", "1000"), ("x_2", "5")], values);
+    }
+
+    #[tokio::test]
+    async fn counters_of_gone_devices_are_forgotten() {
+        // "kept" is missing for 2 runs, "gone" for 3.
+        let code = r#"
+            runs = (runs or 0) + 1
+            if runs == 1 then
+                lunasense.delta("kept", 1)
+                lunasense.delta("gone", 1)
+            elseif runs == 4 then
+                assert(lunasense.delta("kept", 5) == 4)
+            elseif runs == 5 then
+                assert(lunasense.delta("gone", 5) == nil)
+            end
+            lunasense.add{ id = "runs", value = runs }
+        "#;
+        let mut sensor = sensor(code, Duration::from_secs(5));
+        for runs in 1..=5 {
+            assert_eq!(Outcome::Updated, run(&mut sensor).await, "run {runs}");
+        }
     }
 }

@@ -1,42 +1,52 @@
 -- runit: state of the runit services and time since their last change
--- Source: `sv status <service directory>/*`
+-- Source: <service directory>/*/supervise/status
 
 -- Settings
 local service_dir = "/etc/service"
-local sv = "sv"
 local max_values = 1000
 
--- node_exporter reads the binary supervise/status files; sv decodes them for us. They are
--- often readable only by root ("unable to open supervise/ok"): such services give no values.
-local services = {}
-for _, name in ipairs(lunasense.list(service_dir)) do
-	if name:match("^[%w%._@+-]+$") and not name:match("^%.") then
-		services[#services + 1] = name
+-- supervise/status, written by runsv (runit's runsv.c, read the same way by node_exporter):
+-- 12 bytes TAI64N time of the last change, pid (4 bytes little endian), paused, want ('u'/'d'),
+-- term, state (0 down, 1 run, 2 finish). runsv creates supervise/ with mode 0700: for an
+-- unprivileged daemon only its own services (a runsvdir of that user) give values.
+local states = { [0] = "down", [1] = "run", [2] = "finish" }
+-- TAI64 label of the Unix time 0: 2^62 + 10 s (the TAI - UTC offset of 1970, as runit's tai_now)
+local tai_epoch = 4611686018427387914
+
+local function read_binary(path)
+	local file = io.open(path, "rb")
+	if not file then
+		return nil
 	end
+	local content = file:read("a")
+	file:close()
+	return content
 end
 
-if #services > 0 then
-	local paths = {}
-	for index, name in ipairs(services) do
-		paths[index] = "'" .. service_dir .. "/" .. name .. "'"
+for _, name in ipairs(lunasense.list(service_dir)) do
+	if #sensor.values >= max_values - 1 then
+		break
 	end
-	-- sv exits with the number of services it could not query: ignore its exit code.
-	local output = lunasense.run(sv .. " status " .. table.concat(paths, " ") .. " 2>/dev/null || true") or ""
-	for line in output:gmatch("[^\n]+") do
-		-- "run: /etc/service/sshd: (pid 123) 4567s; run: log: (pid 122) 4567s"
-		-- "down: /etc/service/foo: 12s, normally up"
-		local state, path, rest = line:match("^(%a+): ([^:]+): ([^;]*)")
-		local name = path and path:match("([^/]+)$")
-		if name and (state == "run" or state == "down" or state == "finish") and #sensor.values < max_values - 1 then
-			local label = "Runit " .. name .. " "
-			lunasense.add{ id = lunasense.id("runit", name, "state"), name = label .. "state", value = state }
-			lunasense.add{
-				id = lunasense.id("runit", name, "duration"),
-				name = label .. "time in state",
-				value = tonumber(rest:match("(%d+)s") or ""),
-				unit = "s",
-				class = "duration",
-			}
+	local path = service_dir .. "/" .. name .. "/supervise/status"
+	local status = not name:match("^%.") and read_binary(path)
+	if status then
+		if #status ~= 20 then
+			error("unexpected size of " .. path .. ": " .. #status .. " bytes")
 		end
+		local seconds, _, _, _, _, _, state = string.unpack(">I8I4<I4BBBB", status)
+		state = states[state]
+		if not state then
+			error("unexpected state in " .. path)
+		end
+		local label = "Runit " .. name .. " "
+		lunasense.add{ id = lunasense.id("runit", name, "state"), name = label .. "state", value = state }
+		local duration = os.time() - (seconds - tai_epoch)
+		lunasense.add{
+			id = lunasense.id("runit", name, "duration"),
+			name = label .. "time in state",
+			value = duration >= 0 and duration or nil,
+			unit = "s",
+			class = "duration",
+		}
 	end
 end

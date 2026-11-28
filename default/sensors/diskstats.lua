@@ -14,8 +14,30 @@ local device_exclude = {
 }
 -- Sectors of /proc/diskstats are always 512 bytes
 local sector_size = 512
+-- Paths of multipath devices are skipped: their multipath device (dm-N) has the total
+-- (node_exporter has no such default)
+local sys_block_path = "/sys/block"
+local skip_multipath_paths = true
+-- At most this many devices (5 values each)
+local max_devices = 100
+
+-- Devices used as paths by a multipath map ("mpath-" uuid; LVM or crypt maps are kept)
+local multipath_paths = {}
+if skip_multipath_paths then
+	for _, dm in ipairs(lunasense.list(sys_block_path)) do
+		local uuid = dm:find("^dm%-") and lunasense.read(sys_block_path .. "/" .. dm .. "/dm/uuid")
+		if uuid and uuid:find("^mpath%-") then
+			for _, slave in ipairs(lunasense.list(sys_block_path .. "/" .. dm .. "/slaves")) do
+				multipath_paths[slave] = true
+			end
+		end
+	end
+end
 
 local function excluded(device)
+	if multipath_paths[device] then
+		return true
+	end
 	for _, pattern in ipairs(device_exclude) do
 		if device:find(pattern) then
 			return true
@@ -24,6 +46,7 @@ local function excluded(device)
 	return false
 end
 
+local devices = 0
 for line in lunasense.lines(diskstats_path) do
 	-- major minor name, then at least 11 counters (more on recent kernels)
 	local fields = {}
@@ -34,7 +57,8 @@ for line in lunasense.lines(diskstats_path) do
 		error("unexpected line in " .. diskstats_path .. ": " .. line)
 	end
 	local device = fields[3]
-	if not excluded(device) then
+	if not excluded(device) and devices < max_devices then
+		devices = devices + 1
 		local reads = tonumber(fields[4])
 		local read_sectors = tonumber(fields[6])
 		local writes = tonumber(fields[8])

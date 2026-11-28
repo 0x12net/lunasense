@@ -2,12 +2,16 @@
 -- Source: /sys/block/dm-*/{dm/uuid,dm/name,dm/suspended,size,slaves/*}, /sys/block/<path>/device/state
 -- Settings
 local sys_block_path = "/sys/block"
+-- At most this many multipath maps (5 values each), for hosts with hundreds of SAN LUNs
+local max_maps = 100
 
+local maps = 0
 for _, dm in ipairs(lunasense.list(sys_block_path)) do
 	local path = sys_block_path .. "/" .. dm
 	local uuid = dm:find("^dm%-") and lunasense.read(path .. "/dm/uuid")
 	-- Multipath maps have an "mpath-" uuid (LVM, crypt... maps do not)
-	if uuid and uuid:find("^mpath%-") then
+	if uuid and uuid:find("^mpath%-") and maps < max_maps then
+		maps = maps + 1
 		local device = lunasense.read(path .. "/dm/name") or dm
 		local function key(...)
 			return lunasense.id("dmmultipath", device, ...)

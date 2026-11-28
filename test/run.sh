@@ -277,6 +277,23 @@ lunasense 9
 show_broker
 grep -o '"name":"pc [A-Za-z_]*"\|"expire_after":[0-9]*' "$W/broker.log" | paste - - | sed 's/^/  discovery: /'
 
+scenario "too many values, same id twice" \
+    "one warning 'has 1200 values, only the first 1000 are published', 1000 values of many published each run, the second 'same' as same_2"
+cat > "$W/sensors/many.lua" << 'EOF'
+for i = 1, 1200 do lunasense.add{ id = "v" .. i, value = i } end
+EOF
+cat > "$W/sensors/twice.lua" << 'EOF'
+lunasense.add{ id = "same", value = 1 }
+lunasense.add{ id = "same", value = 2 }
+EOF
+chmod 644 "$W/sensors/many.lua" "$W/sensors/twice.lua"
+broker $PORT
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "client-id = 'pc'" \
+    "sensors = ['many', 'twice']" "update-period = 2"
+lunasense 5
+stop_broker
+echo "  broker: $(grep -c 'PUBLISH.*lunasense/pc/None/v[0-9]' "$W/broker.log") values of many, $(grep -o 'lunasense/pc/None/same[_0-9]* ' "$W/broker.log" | sort | uniq -c | tr -s ' ' | paste -sd,)"
+
 # Default sensors
 
 scenario "every default sensor with --try" "no ERROR, the number of values of each collector on this machine"

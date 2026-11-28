@@ -1,4 +1,4 @@
--- filesystem: size, free and available space, used %, file nodes and read-only state per mount point
+-- filesystem: size, free and available space, used %, inodes and read-only state per mount point
 -- Source: df (one call per run, under a time limit), /proc/self/mounts for the read-only flag
 -- Settings
 local mounts_path = "/proc/self/mounts"
@@ -14,6 +14,8 @@ local mount_points_exclude = {
 	"^/run/credentials/.",
 	"^/var/lib/docker/.",
 	"^/var/lib/containers/storage/.",
+	-- Not in node_exporter: Kubernetes pod volumes (several tmpfs mounts per pod)
+	"^/var/lib/kubelet/",
 }
 -- node_exporter default filesystem types exclude
 local fs_types_exclude = {
@@ -25,6 +27,8 @@ local fs_types_exclude = {
 }
 -- Seconds given to df: a hanging mount point (dead NFS server) must not block the script
 local df_timeout = 3
+-- Mount points published at most (7 values each), a safety net on hosts with many mounts
+local max_mounts = 100
 -- GNU df gives sizes and file nodes in one call; POSIX df (busybox) is the fallback
 local df_gnu = "df -B1 --output=source,fstype,size,used,avail,itotal,iavail,target"
 local df_posix = "df -P -B1 -T"
@@ -99,10 +103,13 @@ elseif lunasense.time() - start < 1 then
 end
 
 local ids = {}
+local mounts = 0
 for _, entry in ipairs(entries) do
 	local mount_point = entry.mount_point
-	if not fs_types_exclude[entry.fs_type] and not mount_excluded(mount_point) then
+	if mounts < max_mounts and not fs_types_exclude[entry.fs_type] and not mount_excluded(mount_point) then
+		mounts = mounts + 1
 		-- "/" -> filesystem_root_..., "/var/log" -> filesystem_var_log_...
+		-- Field suffixes have no '_': "/a" + suffix can never equal "/a/<x>" + another suffix
 		local base = lunasense.id("filesystem", mount_point == "/" and "root" or mount_point:sub(2))
 		if ids[base] then
 			-- Same id from another mount point ("/a b" and "/a_b") or a mount point listed twice
@@ -146,13 +153,13 @@ for _, entry in ipairs(entries) do
 		-- File nodes: btrfs and some others have no fixed number (0 or "-")
 		if entry.files and entry.files > 0 then
 			lunasense.add{
-				id = base .. "_files",
-				name = name .. " file nodes",
+				id = base .. "_inodes",
+				name = name .. " inodes",
 				value = entry.files,
 			}
 			lunasense.add{
-				id = base .. "_files_free",
-				name = name .. " free file nodes",
+				id = base .. "_ifree",
+				name = name .. " free inodes",
 				value = entry.files_free,
 			}
 		end

@@ -3,7 +3,12 @@
 
 -- Settings
 local pci_dir = "/sys/bus/pci/devices"
-local max_values = 1000
+-- PCI-to-PCI bridges (class 0x0604, 0x0609: the PCIe ports, one per slot) and SR-IOV virtual
+-- functions (hundreds per network card) are skipped, node_exporter publishes them.
+local skip_bridges = true
+local skip_virtual_functions = true
+-- Safety net, about 80 devices of 6 values
+local max_values = 500
 
 -- Ids are not resolved to names (pci.ids is a 1.5 MB file, node_exporter does not either by default).
 local function add(entry)
@@ -26,6 +31,15 @@ end
 
 for _, address in ipairs(lunasense.list(pci_dir)) do
 	local dir = pci_dir .. "/" .. address
+	local class_code = lunasense.number(dir .. "/class")
+	local subclass = class_code and class_code >> 8
+	if skip_bridges and (subclass == 0x0604 or subclass == 0x0609) then
+		goto continue
+	end
+	-- A virtual function has a "physfn" link to its physical function.
+	if skip_virtual_functions and #lunasense.list(dir .. "/physfn") > 0 then
+		goto continue
+	end
 	local fields = {}
 	for line in lunasense.lines(dir .. "/uevent") do
 		local key, value = line:match("^([%w_]+)=(.*)$")
@@ -57,4 +71,5 @@ for _, address in ipairs(lunasense.list(pci_dir)) do
 	add{ id = id .. "_link_width", name = label .. "link width", value = width(dir .. "/current_link_width") }
 	add{ id = id .. "_max_link_speed", name = label .. "max link speed", value = speed(dir .. "/max_link_speed"), unit = "GT/s" }
 	add{ id = id .. "_max_link_width", name = label .. "max link width", value = width(dir .. "/max_link_width") }
+	::continue::
 end

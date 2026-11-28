@@ -42,13 +42,19 @@ if tracking and tracking:find("Stratum", 1, true) then
 		end
 	end
 	-- "C0A80101 (ntp.example.org)"
+	-- "00000000 ()" when not synchronised: no server
 	server = fields["Reference ID"] and (fields["Reference ID"]:match("%((.-)%)") or fields["Reference ID"])
+	if server == "" then
+		server = nil
+	end
 	stratum = tonumber(fields["Stratum"] or "")
 	leap = fields["Leap status"] and fields["Leap status"]:lower()
 	root_delay = tonumber((fields["Root delay"] or ""):match("^[%d.]+") or "")
 	root_dispersion = tonumber((fields["Root dispersion"] or ""):match("^[%d.]+") or "")
-	-- Offset of the last measurement: positive when the local clock is behind the server.
+	-- Offset of the last measurement, like node_exporter: positive when the local clock is behind the
+	-- server. chrony's "Last offset" is positive when the local clock is ahead: negated.
 	offset = tonumber((fields["Last offset"] or ""):match("^[+-]?[%d.]+") or "")
+	offset = offset and (offset == 0 and 0 or -offset)
 	jitter = tonumber((fields["RMS offset"] or ""):match("^[%d.]+") or "")
 	poll = tonumber((fields["Update interval"] or ""):match("^[%d.]+") or "")
 	-- "Thu Dec 05 10:00:00 2024", in UTC
@@ -64,6 +70,9 @@ else
 		local name = timesync:match("ServerName=([^\n]*)")
 		local address = timesync:match("ServerAddress=([^\n]*)")
 		server = (name and name ~= "") and name or address
+		if server == "" then
+			server = nil
+		end
 		stratum = tonumber(message:match("Stratum=(%d+)") or "")
 		local leap_number = tonumber(message:match("Leap=(%d+)") or "")
 		leap = leap_number and leap_names[leap_number]

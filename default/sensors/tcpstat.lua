@@ -35,8 +35,11 @@ for _, path in ipairs(tcp_paths) do
 				error("unexpected line in " .. path .. ": " .. line)
 			end
 			counts[state] = (counts[state] or 0) + 1
-			tx_queued = tx_queued + tonumber(tx, 16)
-			rx_queued = rx_queued + tonumber(rx, 16)
+			-- For LISTEN sockets the queues are connection backlogs, not bytes
+			if tonumber(state, 16) ~= 0x0A then
+				tx_queued = tx_queued + tonumber(tx, 16)
+				rx_queued = rx_queued + tonumber(rx, 16)
+			end
 		end
 		file:close()
 	end

@@ -1,9 +1,9 @@
--- thermal_zone: temperature of the thermal zones and state of the cooling devices
+-- thermal_zone: temperature of the thermal zones and state of the cooling devices per type
 -- Source: /sys/class/thermal/thermal_zone*/{type,temp}, /sys/class/thermal/cooling_device*/{type,cur_state,max_state}
 
 -- Settings
 local thermal_dir = "/sys/class/thermal"
--- Cooling devices with max_state 0 cannot throttle (the "Processor" devices of most
+-- Cooling devices with max_state 0 cannot throttle (the "Processor" devices of many
 -- machines, one per CPU): their state is always 0. node_exporter publishes them too.
 local skip_unused_cooling = true
 local max_values = 1000
@@ -50,19 +50,28 @@ for _, zone in ipairs(zones) do
 	end
 end
 
+-- Cooling devices are aggregated by type: one device per CPU ("Processor") would give 2 values per CPU.
+-- node_exporter publishes the state of each device.
+local cooling_types, cooling_order = {}, {}
 for _, device in ipairs(cooling) do
 	local current = lunasense.number(device.dir .. "/cur_state")
 	local max = lunasense.number(device.dir .. "/max_state")
-	if current and not (skip_unused_cooling and max == 0) then
-		add{
-			id = lunasense.id("thermal_zone", "cooling_device" .. device.number, "state"),
-			name = "Cooling device " .. device.number .. " " .. device.type .. " state",
-			value = current,
-		}
-		add{
-			id = lunasense.id("thermal_zone", "cooling_device" .. device.number, "max_state"),
-			name = "Cooling device " .. device.number .. " " .. device.type .. " max state",
-			value = max,
-		}
+	if current and max and not (skip_unused_cooling and max == 0) then
+		local total = cooling_types[device.type]
+		if not total then
+			total = { type = device.type, count = 0, state = 0, max_state = 0 }
+			cooling_types[device.type] = total
+			cooling_order[#cooling_order + 1] = total
+		end
+		total.count = total.count + 1
+		total.state = total.state + current
+		total.max_state = total.max_state + max
 	end
+end
+for _, total in ipairs(cooling_order) do
+	local label = "Cooling " .. total.type .. " "
+	add{ id = lunasense.id("thermal_zone", "cooling", total.type, "devices"), name = label .. "devices", value = total.count }
+	-- Sum of the states of the devices of this type, and of their maximum states
+	add{ id = lunasense.id("thermal_zone", "cooling", total.type, "state"), name = label .. "state", value = total.state }
+	add{ id = lunasense.id("thermal_zone", "cooling", total.type, "max_state"), name = label .. "max state", value = total.max_state }
 end

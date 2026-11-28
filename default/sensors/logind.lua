@@ -40,8 +40,11 @@ if list then
 	end
 
 	-- One command for all the sessions: blocks of properties separated by empty lines.
+	-- It fails when a session ended since list-sessions, the others are still printed: `|| true`.
 	if #ids > 0 then
-		local details = lunasense.run(loginctl .. " show-session " .. table.concat(ids, " ") .. " -p Type -p Class -p Remote") or ""
+		local details = lunasense.run(
+			loginctl .. " show-session " .. table.concat(ids, " ") .. " -p Type -p Class -p Remote 2>/dev/null || true"
+		) or ""
 		for block in (details .. "\n\n"):gmatch("(.-)\n\n") do
 			if block:find("=", 1, true) then
 				count(type_counts, types, block:match("Type=([^\n]*)"))

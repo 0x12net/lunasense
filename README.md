@@ -122,7 +122,7 @@ A sensor finds what the machine has: without the hardware or the subsystem (ZFS,
 | `conntrack` | Netfilter connection tracking entries, limit and event rates |  |  |
 | `cpu` | CPU time per mode in %, total and per core usage, from the kernel counters | yes |  |
 | `cpu_vulnerabilities` | State of the mitigation of each known CPU vulnerability |  |  |
-| `cpufreq` | Current CPU frequency per core, frequency limits and governor | yes |  |
+| `cpufreq` | Current CPU frequency per core (minimum, average, maximum on many CPUs), frequency limits and governor | yes |  |
 | `diskstats` | Read and write throughput, operations per second and busy time per block device | yes |  |
 | `dmi` | Firmware, board, chassis and product information of the machine (DMI/SMBIOS) |  |  |
 | `dmmultipath` | State, size and number of active and failed paths per device-mapper multipath device |  |  |
@@ -133,10 +133,10 @@ A sensor finds what the machine has: without the hardware or the subsystem (ZFS,
 | `ethtool` | Error, drop and miss counters per second of the network interface drivers (ethtool -S) |  | ethtool |
 | `fibrechannel` | Port state and speed, frame and data rates, error counts per Fibre Channel host |  |  |
 | `filefd` | Number of allocated file handles and the maximum |  |  |
-| `filesystem` | Size, free and available space, used %, file nodes and read-only state per mount point | yes | df |
+| `filesystem` | Size, free and available space, used %, inodes and read-only state per mount point | yes | df |
 | `hwmon` | Temperatures, fans, voltages, currents, power and energy of the hardware monitoring chips | yes |  |
 | `infiniband` | State, rate, traffic and error rates of the InfiniBand (and RoCE/iWARP) ports |  |  |
-| `interrupts` | Hardware interrupts per second per IRQ, summed over the CPUs |  |  |
+| `interrupts` | Hardware interrupts per second per IRQ, summed over the CPUs, MSI queues summed per device |  |  |
 | `ipvs` | IPVS (Linux virtual server) connection, packet and byte rates, services, backends and their connections |  |  |
 | `kernel_hung` | Number of hung tasks detected by the kernel since the boot |  |  |
 | `ksmd` | Kernel samepage merging state, shared pages and full scan rate |  |  |
@@ -165,7 +165,7 @@ A sensor finds what the machine has: without the hardware or the subsystem (ZFS,
 | `qdisc` | Traffic of the root queueing discipline of each network interface: bytes, packets, drops per second, queue length |  | tc |
 | `rapl` | Power drawn by the RAPL zones (CPU packages, cores, uncore, DRAM, platform) |  |  |
 | `resctrl` | Memory bandwidth and last level cache occupancy per L3 domain (Intel RDT, AMD QoS) |  |  |
-| `runit` | State of the runit services and time since their last change |  | sv |
+| `runit` | State of the runit services and time since their last change |  |  |
 | `schedstat` | Scheduler time running and waiting for a CPU in %, and timeslices per second, over all CPUs |  |  |
 | `selinux` | Whether SELinux is enabled, its current and configured enforcement modes |  |  |
 | `slabinfo` | Objects and object size of the largest kernel slab caches (readable by root only) |  |  |
@@ -181,7 +181,7 @@ A sensor finds what the machine has: without the hardware or the subsystem (ZFS,
 | `tapestats` | Read and write throughput, operations per second, busy time and outstanding I/O per SCSI tape drive |  |  |
 | `tcpstat` | Number of TCP connections per state (IPv4 and IPv6) and bytes waiting in their queues |  |  |
 | `textfile` | Samples of the Prometheus text format files written by other programs (cron jobs...) |  |  |
-| `thermal_zone` | Temperature of the thermal zones and state of the cooling devices | yes |  |
+| `thermal_zone` | Temperature of the thermal zones and state of the cooling devices per type | yes |  |
 | `time` | System time, time zone and its offset, current and available clock sources |  |  |
 | `timex` | Kernel clock discipline: synchronization, frequency adjustment and offset |  | timedatectl or chronyc |
 | `udp_queues` | Memory allocated in the kernel for UDP datagrams in the send and receive queues, IPv4 and IPv6 |  |  |
@@ -239,7 +239,7 @@ The `lunasense` table gives the scripts a few helpers:
 
 | Helper | Description |
 |---|---|
-| `lunasense.add(value)` | Adds a value to `sensor.values` |
+| `lunasense.add(value)` | Adds a value to `sensor.values`. An id already added in the run gets a suffix: `_2`, `_3`, ... |
 | `lunasense.read(path)` | Content of a file without its trailing newlines, `nil` if it cannot be read |
 | `lunasense.number(path)` | Content of a file as a number, `nil` otherwise |
 | `lunasense.lines(path)` | Iterator on the lines of a file, empty if it cannot be read |
@@ -255,9 +255,9 @@ The `lunasense` table gives the scripts a few helpers:
 `lunasense --try script.lua...` runs scripts twice, one second apart, and prints the values of the second run: a quick way to check a sensor without a broker.
 
 - A script that finds nothing to publish (missing hardware) adds no value: that is not an error.
-- The `sensor` table is reset before each run, global variables are kept, so a script can remember values between runs. The `lunasense` rates keep their state too.
+- The `sensor` table is reset before each run, global variables are kept, so a script can remember values between runs. The `lunasense` rates keep their state too: the counter of a key not used during 3 runs is forgotten (device gone), the next rate of that key is `nil`. A key used twice in one run is two counters, in the order of the calls.
 - If the script raises an error, nothing is published for that sensor until it works again. The error is logged once.
-- A script publishes at most 1000 values. An id published by two sensors belongs to the first one, the other one is skipped with a warning.
+- A script publishes at most 1000 values: the next ones are dropped, with a warning. An id published by two sensors belongs to the first one, the other one is skipped with a warning.
 - Each sensor runs in its own thread and is given 5 seconds, or the update period if shorter. Lua code running longer is stopped. A script waiting longer in a blocking call (`io.popen`, a file on an unreachable network mount, ...) cannot be stopped: it is skipped until the call returns, the other sensors are not delayed.
 - The memory of a sensor is limited to 32 MiB.
 - `sensor.period` is for values that change slowly or are expensive to read. It applies from the second run, as it is known only once the script ran. Sensors run on the updates, so the period is rounded to the nearest multiple of `update-period`, and a period shorter than `update-period` is `update-period`. The values are published only when the sensor runs, and their Home Assistant `expire_after` becomes three periods. They are retained, so that Home Assistant gets them right after a restart instead of waiting for the next run: with MQTT 5 the broker drops them once expired, with MQTT 3.1.1 the last value stays on the broker.

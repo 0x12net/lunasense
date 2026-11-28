@@ -5,6 +5,7 @@ local route_path = "/proc/net/route"
 local ipv6_route_path = "/proc/net/ipv6_route"
 
 local RTF_REJECT = 0x0200
+local RTF_ANYCAST = 0x00100000
 local RTF_LOCAL = 0x80000000
 
 -- IPv4 address from the little endian hexadecimal of /proc/net/route
@@ -82,8 +83,11 @@ if file then
 			error("unexpected line in " .. ipv6_route_path .. ": " .. line)
 		end
 		flags = tonumber(flags, 16)
-		-- Unicast routes only, like node_exporter: not unreachable/prohibit, local or multicast (ff00::/8)
-		if flags & (RTF_REJECT | RTF_LOCAL) == 0 and not destination:find("^ff") then
+		-- Unicast routes only, like node_exporter: not unreachable/prohibit, local, anycast or
+		-- multicast (ff00::/8). This file has no table column and lists every table: the local
+		-- table is excluded by these types, but routes of other policy routing tables (e.g.
+		-- Tailscale's 52) are counted too and may give the default route, unlike IPv4 (main only).
+		if flags & (RTF_REJECT | RTF_LOCAL | RTF_ANYCAST) == 0 and not destination:find("^ff") then
 			routes = routes + 1
 			metric = tonumber(metric, 16)
 			if tonumber(length, 16) == 0 then

@@ -57,6 +57,9 @@ local function parse_labels(text)
 	end
 end
 
+-- Ids of the values added after the samples
+local fixed_ids = { "textfile_scrape_error", "textfile_error_files" }
+
 local values = { NaN = 0 / 0, ["+Inf"] = math.huge, ["-Inf"] = -math.huge, Inf = math.huge }
 
 -- One file: the samples, nil and a message when the format is wrong.
@@ -97,7 +100,11 @@ end
 
 if #files > 0 then
 	local error_files = {}
+	-- The fixed values keep their ids: a metric with the same id is skipped
 	local seen = {}
+	for _, id in ipairs(fixed_ids) do
+		seen[id] = true
+	end
 	for _, file in ipairs(files) do
 		local samples, types = parse_file(directory .. "/" .. file)
 		if not samples then
@@ -106,14 +113,18 @@ if #files > 0 then
 		else
 			for _, sample in ipairs(samples) do
 				-- The family of name_bucket, name_sum and name_count of histograms and summaries
+				-- (and of name_total of counters), unless the sample has its own # TYPE.
 				local family = sample.name
-				for _, suffix in ipairs({ "_bucket", "_sum", "_count", "_total" }) do
-					local base = sample.name:sub(1, -#suffix - 1)
-					if sample.name:sub(-#suffix) == suffix and types[base] then
-						family = base
+				if not types[family] then
+					for _, suffix in ipairs({ "_bucket", "_sum", "_count", "_total" }) do
+						local base = sample.name:sub(1, -#suffix - 1)
+						if sample.name:sub(-#suffix) == suffix and types[base] then
+							family = base
+						end
 					end
 				end
 				local family_type = types[family] or "untyped"
+				local aggregate = family_type == "summary" or family_type == "histogram"
 				local parts = { "textfile", sample.name }
 				local shown = {}
 				for _, label in ipairs(sample.labels) do
@@ -123,13 +134,14 @@ if #files > 0 then
 				end
 				local id = lunasense.id(table.unpack(parts))
 				local skip = (family_type == "histogram" and sample.name:sub(-7) == "_bucket")
-					or seen[id] or #sensor.values >= max_values - 1
+					or seen[id] or #sensor.values >= max_values - #fixed_ids
 					or sample.value ~= sample.value or sample.value == math.huge or sample.value == -math.huge
 				if not skip then
 					seen[id] = true
 					local value, unit, class = sample.value, nil, nil
 					local counter = family_type == "counter"
-						or (sample.name ~= family and (sample.name:match("_sum$") or sample.name:match("_count$")) ~= nil)
+						or (aggregate and sample.name ~= family
+							and (sample.name:match("_sum$") or sample.name:match("_count$")) ~= nil)
 					local base = sample.name:gsub("_total$", "")
 					for _, suffix in ipairs(suffixes) do
 						if base:sub(-#suffix[1]) == suffix[1] then

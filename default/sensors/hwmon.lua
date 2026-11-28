@@ -65,8 +65,16 @@ local name_counts = {}
 for _, entry in ipairs(lunasense.list(hwmon_dir)) do
 	if entry:match("^hwmon%d+$") then
 		local dir = hwmon_dir .. "/" .. entry
-		local name = clean(lunasense.read(dir .. "/name") or "")
-		chips[#chips + 1] = { dir = dir, entry = entry, name = name }
+		-- Old drivers keep their files, the name included, in device/
+		local raw_name = ""
+		for _, path in ipairs({ dir .. "/name", dir .. "/device/name" }) do
+			local text = (lunasense.read(path) or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			if raw_name == "" then
+				raw_name = text
+			end
+		end
+		local name = clean(raw_name)
+		chips[#chips + 1] = { dir = dir, entry = entry, name = name, raw_name = raw_name }
 		name_counts[name] = (name_counts[name] or 0) + 1
 	end
 end
@@ -88,7 +96,7 @@ for _, chip in ipairs(chips) do
 	end
 	ids_seen[id] = true
 	chip.id = id
-	chip.label = lunasense.read(chip.dir .. "/name") or id
+	chip.label = chip.raw_name ~= "" and chip.raw_name or id
 	if id ~= chip.name and chip.name ~= "" then
 		chip.label = chip.label .. " " .. id:sub(#chip.name + 2)
 	end
