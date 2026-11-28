@@ -1,0 +1,20 @@
+[package]
+authors = ["Carmine Margiotta <cmargiotta@posteo.net>"]
+name = "lunasense"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+readme = "README.md"
+publish = false
+description = "Lightweight Linux daemon publishing system sensors to MQTT 5 / 3.1.1, with Home Assistant discovery. Sensors are plain Lua scripts."
+repository = "https://github.com/0x12net/lunasense"
+
+[dependencies]
+log = "0.4.35"
+mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
+rustls = "0.23.46"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
+tokio = { version = "1.54", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = "0.26.6"
+toml = "1.2"

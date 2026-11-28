@@ -1,0 +1,70 @@
+# Lunasense configuration.
+#
+# Every option can be overridden by an environment variable:
+# LUNASENSE_ followed by the option name in upper case, '-' replaced by '_'.
+# Example: LUNASENSE_MQTT_BROKER=192.168.1.10 LUNASENSE_SENSORS=cpu_load,total_memory
+
+# MQTT broker address (required).
+mqtt-broker = "localhost"
+
+# MQTT broker port.
+# Default: 1883, or 8883 with mqtt-tls.
+#mqtt-broker-port = 1883
+
+# MQTT protocol version: "auto", "5" or "3.1.1".
+# "auto" uses MQTT 5 and falls back to 3.1.1 if the broker does not support it.
+# Default: "auto"
+#mqtt-version = "auto"
+
+# MQTT credentials.
+# If a password is set, do not make this file readable by every user.
+#mqtt-user = ""
+#mqtt-password = ""
+
+# Encrypt the connection to the broker.
+# Default: false
+#mqtt-tls = false
+
+# CA bundle (PEM) that verifies the broker certificate.
+# Relative paths start from the directory of this file.
+# Default: the system CA bundle
+#mqtt-ca = "ca.pem"
+
+# Client certificate and private key (PEM), for brokers that require
+# client authentication. Both must be set.
+#mqtt-client-cert = "client.pem"
+#mqtt-client-key = "client.key"
+
+# Enabled sensors: the names of the Lua scripts in sensors-path.
+# Default: []
+#sensors = ["cpu_load", "total_memory"]
+
+# Directory of the sensor Lua scripts.
+# A relative path starts from the directory of this file.
+# Default: "sensors"
+#sensors-path = "sensors"
+
+# Seconds between two updates. A sensor can run less often by setting
+# sensor.period in its script.
+# Default: 10
+#update-period = 10
+
+# Register the machine and its sensors on Home Assistant (MQTT discovery).
+# Default: false
+#homeassistant = false
+
+# Home Assistant discovery prefix, must match the one of its MQTT integration.
+# Default: "homeassistant"
+#homeassistant-prefix = "homeassistant"
+
+# Prefix of the published topics.
+# Default: "lunasense"
+#prefix = "lunasense"
+
+# Identifier of this machine, used in topics.
+# Default: the hostname
+#client-id = "my-pc"
+
+# Log verbosity: 0 error, 1 warn, 2 info, 3 debug, 4 trace.
+# Default: 2
+#log-verbosity = 2

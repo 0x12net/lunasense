@@ -1,0 +1,32 @@
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Debug lunasense (default config)",
+			"type": "lldb",
+			"request": "launch",
+			"cargo": {
+				"args": ["build", "--bin=lunasense"],
+				"filter": {
+					"name": "lunasense",
+					"kind": "bin"
+				}
+			},
+			"args": ["--config", "${workspaceFolder}/default/config.toml"],
+			"cwd": "${workspaceFolder}"
+		},
+		{
+			"name": "Debug unit tests",
+			"type": "lldb",
+			"request": "launch",
+			"cargo": {
+				"args": ["test", "--no-run", "--bin=lunasense"],
+				"filter": {
+					"name": "lunasense",
+					"kind": "bin"
+				}
+			},
+			"cwd": "${workspaceFolder}"
+		}
+	]
+}

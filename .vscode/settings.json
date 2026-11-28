@@ -1,0 +1,12 @@
+{
+	"[rust]": {
+		"editor.defaultFormatter": "rust-lang.rust-analyzer",
+		"editor.formatOnSave": true
+	},
+	"rust-analyzer.check.command": "clippy",
+	"rust-analyzer.check.allTargets": true,
+	"Lua.runtime.version": "Lua 5.4",
+	"Lua.diagnostics.globals": [
+		"sensor"
+	]
+}
