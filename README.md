@@ -199,3 +199,7 @@ The scripts print, for every scenario, what is expected, the log of lunasense an
 ## License
 
 Lunasense is distributed under the MIT License, see [LICENSE.md](LICENSE.md).
+
+## Credits
+
+Lunasense is a rewrite of [mqtt-system-monitor](https://github.com/cmargiotta/mqtt-system-monitor) by Carmine Margiotta, Copyright (c) 2023 Carmine Margiotta, distributed under the MIT License.
