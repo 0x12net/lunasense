@@ -85,6 +85,10 @@ mqtt-broker = "localhost"
 #   exclude   patterns of the ids not to publish: exclude = ["cpu_core*"]
 #   other     settings of the script: the "-- Settings" section at the top
 #             of each script lists them with their defaults
+#   size_unit, rate_unit
+#             units of the sizes and data rates: GB and MB/s by default, MB
+#             for the network sizes; B, kB, MB, GB, TB, KiB, MiB, GiB, TiB,
+#             and the same per second: size_unit = "GiB"
 #
 # The selection below is for a virtual server in a datacenter: the values
 # that show a lack of resources, a noisy neighbour or a failing service.
@@ -136,15 +140,15 @@ include = ["vmstat_oom_kill", "vmstat_pswpin", "vmstat_pswpout", "vmstat_pgmajfa
 [sensors.filesystem]
 include = ["filesystem_*_used", "filesystem_*_avail", "filesystem_*_iused", "filesystem_*_readonly"]
 
-# Per disk: read and write in B/s and operations/s, average latency of a
+# Per disk: read and write in MB/s and operations/s, average latency of a
 # read and of a write in ms (the quality of the storage of the provider),
-# busy time in %, bytes read and written since the boot. Providers limit the
+# busy time in %, GB read and written since the boot. Providers limit the
 # IOPS. The totals give daily or monthly volumes in Home Assistant (Utility
 # Meter helper).
 [sensors.diskstats]
 exclude = ["diskstats_sr*"]  # CD-ROM drives of the virtual machine
 
-# Per interface: received and sent bytes and packets/s, errors, drops, bytes
+# Per interface: received and sent MB/s and packets/s, errors, drops, MB
 # received and sent since the boot: the traffic (often billed, the totals
 # give the monthly volume with the Utility Meter helper of Home Assistant),
 # signs of a DDoS. Loopback and bridges are left out.

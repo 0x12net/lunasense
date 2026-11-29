@@ -359,6 +359,26 @@ config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" $'[sensors.params]
 lunasense 1.5
 stop_broker
 
+cat > "$W/sensors/sizes.lua" << 'EOF'
+lunasense.add{ id = "sizes_disk", value = 15633018880, unit = "B", class = "data_size" }
+lunasense.add{ id = "sizes_speed", value = 512, unit = "B/s", class = "data_rate" }
+lunasense.add{ id = "sizes_mtu", value = 1500, unit = "B" }
+EOF
+chmod 644 "$W/sensors/sizes.lua"
+
+scenario "units of the sizes and data rates" \
+    "default: 15.633 GB, 0.000512 MB/s, MTU 1500 B; size_unit = 'MB': 15633.019 MB, discovery with the unit"
+broker $PORT
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "host = 'pc'" "update-period = 2" \
+    "homeassistant = 'homeassistant/{component}/{host}_{id}/config'" "[sensors.sizes]"
+lunasense 1.5
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "host = 'pc'" "update-period = 2" \
+    "homeassistant = 'homeassistant/{component}/{host}_{id}/config'" $'[sensors.sizes]\nsize_unit = "MB"'
+lunasense 1.5
+stop_broker
+awk '$1 == "PUBLISH" && $4 ~ /^lunasense\/pc\/sizes/ {print "  broker: " $4 " " $5}' "$W/broker.log"
+grep -o 'sizes_disk/config {[^}]*"unit_of_measurement":"[^"]*"' "$W/broker.log" | sed 's/.*"unit_of_measurement":/  discovery: unit /'
+
 # Default sensors
 
 scenario "every default sensor with --try" "no ERROR, the number of values of each collector on this machine"

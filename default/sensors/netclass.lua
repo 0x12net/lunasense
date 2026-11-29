@@ -48,8 +48,8 @@ for _, device in ipairs(lunasense.list(net_dir)) do
 			id = lunasense.id("netclass", device, "mtu"),
 			name = "Network " .. device .. " MTU",
 			value = lunasense.number(dir .. "/mtu"),
+			-- The size of a packet, not an amount of data: stays in bytes.
 			unit = "B",
-			class = "data_size",
 		})
 	end
 end

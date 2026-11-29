@@ -156,10 +156,56 @@ end
 -- Ids already added to each sensor.values table (a new one on each run).
 local added = setmetatable({}, { __mode = "k" })
 
+-- Units of the published sizes and data rates. Scripts give bytes ("B",
+-- class data_size) and bytes per second ("B/s", class data_rate):
+-- lunasense.add converts them. A script can change these defaults (the
+-- network ones use MB), the configuration of any sensor too, with the
+-- settings size_unit and rate_unit.
+lunasense.size_unit = "GB"
+lunasense.rate_unit = "MB/s"
+
+local sizes = {
+	B = 1, kB = 1e3, MB = 1e6, GB = 1e9, TB = 1e12,
+	KiB = 2 ^ 10, MiB = 2 ^ 20, GiB = 2 ^ 30, TiB = 2 ^ 40,
+}
+local rates = {
+	["B/s"] = 1, ["kB/s"] = 1e3, ["MB/s"] = 1e6, ["GB/s"] = 1e9,
+	["KiB/s"] = 2 ^ 10, ["MiB/s"] = 2 ^ 20, ["GiB/s"] = 2 ^ 30,
+}
+-- Always known settings: asked only when a value has such a unit.
+local unit_settings = { size_unit = true, rate_unit = true }
+
+local function convert(entry, units, setting, default)
+	local unit = lunasense.setting(setting, default)
+	local factor = units[unit]
+	if not factor then
+		local names = {}
+		for name in pairs(units) do
+			names[#names + 1] = name
+		end
+		table.sort(names)
+		error(("setting %s: unknown unit %s, use one of: %s"):format(setting, unit, table.concat(names, ", ")), 3)
+	end
+	if factor ~= 1 and type(entry.value) == "number" then
+		entry.value = entry.value / factor
+		-- Sizes to 3 decimals (1 MB of a GB); rates keep the 6 decimals of the
+		-- daemon, so that a low traffic does not show 0 MB/s.
+		if units == sizes then
+			entry.value = lunasense.round(entry.value, 3)
+		end
+	end
+	entry.unit = unit
+end
+
 -- Adds a value to sensor.values. An id already added gets a suffix (_2,
 -- _3, ...): two devices can give the same id after lunasense.id().
 -- lunasense.add{ id = "load1", name = "Load 1m", value = 0.42 }
 function lunasense.add(entry)
+	if entry.unit == "B" and entry.class == "data_size" then
+		convert(entry, sizes, "size_unit", lunasense.size_unit)
+	elseif entry.unit == "B/s" and entry.class == "data_rate" then
+		convert(entry, rates, "rate_unit", lunasense.rate_unit)
+	end
 	local values = sensor.values
 	local ids = added[values]
 	if not ids then
@@ -198,7 +244,7 @@ return function(ok)
 	end
 	local unknown, known = {}, {}
 	for name in pairs(settings) do
-		if not asked[name] then
+		if not asked[name] and not unit_settings[name] then
 			unknown[#unknown + 1] = name
 		end
 	end

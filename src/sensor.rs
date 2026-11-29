@@ -1073,4 +1073,50 @@ mod tests {
             assert_eq!(Outcome::Failed, run(&mut sensor).await, "{config}");
         }
     }
+
+    #[tokio::test]
+    async fn sizes_and_rates_are_converted() {
+        let code = r#"
+            lunasense.add{ id = "disk", value = 15633018880, unit = "B", class = "data_size" }
+            lunasense.add{ id = "speed", value = 512, unit = "B/s", class = "data_rate" }
+            lunasense.add{ id = "mtu", value = 1500, unit = "B" }
+        "#;
+        let summary = |sensor: &Sensor| -> Vec<(String, String)> {
+            sensor
+                .readings()
+                .iter()
+                .map(|r| (r.value.clone(), r.unit.clone().unwrap_or_default()))
+                .collect()
+        };
+        let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|(v, u)| (v.to_string(), u.to_string()))
+                .collect()
+        };
+
+        // GB and MB/s by default; a size without the class data_size stays.
+        let mut sensor = configured(code, "");
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        assert_eq!(
+            pairs(&[("15.633", "GB"), ("0.000512", "MB/s"), ("1500", "B")]),
+            summary(&sensor)
+        );
+
+        // Another default in the script, the settings of the configuration.
+        let mut sensor = configured(&format!("lunasense.size_unit = 'MB'\n{code}"), "");
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        assert_eq!("15633.019", sensor.readings()[0].value);
+        let mut sensor = configured(code, "size_unit = 'GiB'\nrate_unit = 'B/s'");
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        assert_eq!(
+            pairs(&[("14.559", "GiB"), ("512", "B/s"), ("1500", "B")]),
+            summary(&sensor)
+        );
+
+        // Known even without values to convert; an unknown unit is an error.
+        let mut sensor = configured("local nothing = true", "size_unit = 'MB'");
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        let mut sensor = configured(code, "size_unit = 'gigabytes'");
+        assert_eq!(Outcome::Failed, run(&mut sensor).await);
+    }
 }

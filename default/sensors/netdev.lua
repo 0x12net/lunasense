@@ -1,6 +1,8 @@
 -- netdev: bytes, packets, errors and drops per second, and total bytes, received and transmitted by each network interface
 -- Source: /proc/net/dev
 -- Settings
+-- Network sizes in MB, not in GB (the size_unit setting overrides it)
+lunasense.size_unit = "MB"
 local netdev_path = lunasense.setting("netdev_path", "/proc/net/dev")
 -- Lua patterns of interfaces to ignore. node_exporter has no such default: container interfaces
 -- (Docker veth, Calico cali, LXC/Cilium lxc) would give 10 values each on container hosts.

@@ -122,7 +122,7 @@ exclude = ["*_drop", "*_errors"]        # ids not published
 
 The sensors in [default/sensors](default/sensors) port the Linux collectors of [Prometheus node_exporter](https://github.com/prometheus/node_exporter), with the same names, plus `openrc`, the counterpart of `systemd` for the systems running OpenRC (Alpine, Gentoo, Artix). The differences come from Home Assistant:
 
-- Counters are published as rates, per second or as a percentage of time: `diskstats_sda_read` is in B/s, `cpu_user` in %. Rates have a value from the second run of the sensor. The bytes of the network interfaces and of the disks are also published as totals since the boot (`netdev_eth0_rx_total`, `diskstats_sda_write_total`, `state_class` `total_increasing`): Home Assistant makes exact daily or monthly volumes of them with its Utility Meter helper, and handles the reset at reboot.
+- Counters are published as rates, per second or as a percentage of time: `diskstats_sda_read` is in MB/s, `cpu_user` in %. Rates have a value from the second run of the sensor. The bytes of the network interfaces and of the disks are also published as totals since the boot (`netdev_eth0_rx_total`, `diskstats_sda_write_total`, `state_class` `total_increasing`): Home Assistant makes exact daily or monthly volumes of them with its Utility Meter helper, and handles the reset at reboot.
 - Values are aggregated instead of being published per CPU and item: interrupts per IRQ, not per IRQ and CPU.
 - Collectors with hundreds of fields (`netstat`, `vmstat`) publish the fields of the node_exporter default filters.
 - Filters, limits and paths are settings of each script, with the node_exporter defaults.
@@ -245,7 +245,7 @@ Each value is a table:
 | `id` | yes | Used in topics and Home Assistant ids: letters, digits, `-` and `_`, unique among all the sensors |
 | `value` | yes | A number, a string, or a boolean published as `ON` / `OFF`. A `nil` value is skipped: rates have no value on the first run |
 | `name` | no | Human readable name, the id by default |
-| `unit` | no | Unit of the value, `%`, `°C`, `B/s`, ... |
+| `unit` | no | Unit of the value, `%`, `°C`, `B/s`, ... Sizes and data rates are given in `B` (class `data_size`) and `B/s` (class `data_rate`): see the units below |
 | `class` | no | Home Assistant [device class](https://www.home-assistant.io/integrations/sensor/#device-class), `none` (the default) if there is none, same characters as `id`; it is also part of the topic |
 | `state_class` | no | Home Assistant [state class](https://developers.home-assistant.io/docs/core/entity/sensor/#available-state-classes): `measurement` (the default for numbers), `total`, `total_increasing`, or `none` |
 
@@ -293,6 +293,7 @@ A setting of the configuration the script never asks for is an error, so a typo 
 - A script publishes at most 1000 values: the next ones are dropped, with a warning. An id published by two sensors belongs to the first one, the other one is skipped with a warning.
 - Each sensor runs in its own thread and is given 5 seconds, or the update period if shorter. Lua code running longer is stopped. A script waiting longer in a blocking call (`io.popen`, a file on an unreachable network mount, ...) cannot be stopped: it is skipped until the call returns, the other sensors are not delayed.
 - The memory of a sensor is limited to 32 MiB.
+- Units: `lunasense.add` converts the sizes in `B` with the class `data_size` to `GB` (3 decimals), and the data rates in `B/s` with the class `data_rate` to `MB/s`, decimal units. A script can change these defaults with `lunasense.size_unit = "MB"` (the network sensors do) and `lunasense.rate_unit`. The settings `size_unit` and `rate_unit` of any sensor override them in the configuration: `B`, `kB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB`, `TiB`, and the same per second for the rates. A size without the class `data_size` (a MTU) is not converted.
 - `sensor.period` is for values that change slowly or are expensive to read. It applies from the second run, as it is known only once the script ran. Sensors run on the updates, so the period is rounded to the nearest multiple of `update-period`, and a period shorter than `update-period` is `update-period`. The values are published only when the sensor runs, and their Home Assistant `expire_after` becomes three periods. They are retained, so that Home Assistant gets them right after a restart instead of waiting for the next run: with MQTT 5 the broker drops them once expired, with MQTT 3.1.1 the last value stays on the broker.
 
 ## MQTT
