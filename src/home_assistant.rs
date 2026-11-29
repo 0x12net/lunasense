@@ -116,7 +116,8 @@ impl Discovery {
         period: Duration,
     ) -> Message {
         let descriptor = Descriptor {
-            name: format!("{} {}", self.host, reading.name),
+            // Home Assistant puts the device name, the host, in front of it.
+            name: reading.name.clone(),
             device_class: device_class(&reading.class),
             unit_of_measurement: reading.unit.as_deref(),
             state_class: reading.state_class.as_deref(),
@@ -132,7 +133,7 @@ impl Discovery {
     /// Registers the ON/OFF connectivity state of this machine.
     pub fn connectivity(&self, state_topic: &str) -> Message {
         let descriptor = Descriptor {
-            name: format!("{} State", self.host),
+            name: String::from("State"),
             device_class: Some("connectivity"),
             unit_of_measurement: None,
             state_class: None,
@@ -197,7 +198,9 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&message.value).unwrap();
 
         assert_eq!("homeassistant/sensor/pc_total_mem/config", message.topic);
-        assert_eq!("pc Total memory", json["name"]);
+        // Without the host: Home Assistant adds the device name.
+        assert_eq!("Total memory", json["name"]);
+        assert_eq!("pc", json["device"]["name"]);
         assert_eq!("GB", json["unit_of_measurement"]);
         assert_eq!("lunasense/pc/total_mem", json["state_topic"]);
         assert_eq!("pc_total_mem", json["unique_id"]);

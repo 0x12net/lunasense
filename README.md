@@ -56,6 +56,7 @@ exclude = ["cpu_core*"]
 | `mqtt-ca` | `LUNASENSE_MQTT_CA` | system CA bundle | PEM CA bundle that verifies the broker |
 | `mqtt-client-cert` | `LUNASENSE_MQTT_CLIENT_CERT` | | PEM client certificate |
 | `mqtt-client-key` | `LUNASENSE_MQTT_CLIENT_KEY` | | PEM client private key |
+| `host` | `LUNASENSE_HOST` | hostname, up to its first `.` | Name of this machine: in the topics, the MQTT client id and Home Assistant |
 | `topic` | `LUNASENSE_TOPIC` | `lunasense/{host}/{id}` | Topic of the values, see [Topics](#topics) |
 | `update-period` | `LUNASENSE_UPDATE_PERIOD` | `10` | Seconds between two updates, a sensor can run less often with `sensor.period` |
 | `[sensors.<name>]` | `LUNASENSE_SENSORS`, `LUNASENSE_SENSOR_*` | none | Enabled sensors and their parameters, see [Sensors](#sensors) |
@@ -64,7 +65,7 @@ exclude = ["cpu_core*"]
 | `log-verbosity` | `LUNASENSE_LOG_VERBOSITY` | `2` | 0 error, 1 warn, 2 info, 3 debug, 4 trace |
 
 - Unknown options are rejected, so a typo is reported at startup.
-- Sensor names may contain only letters, digits, `-` and `_`: they are used in topics and Home Assistant ids. So does the hostname.
+- Sensor names may contain only letters, digits, `-` and `_`: they are used in topics and Home Assistant ids. So does `host`: set it when the hostname is not telling, in a container for example.
 - Relative paths (`sensors-path`, `mqtt-ca`, `mqtt-client-cert`, `mqtt-client-key`) start from the directory of the configuration file: by default the sensors are in the `sensors` directory next to it.
 
 ### Environment variables
@@ -309,14 +310,14 @@ Lunasense supports MQTT 5 and MQTT 3.1.1. With `mqtt-version = "auto"` (the defa
 
 | Placeholder | Value |
 |---|---|
-| `{host}` | The hostname, up to its first `.` |
+| `{host}` | The option `host`, the hostname up to its first `.` by default |
 | `{sensor}` | The sensor name, `lunasense` for the state |
 | `{class}` | The `class` of the value, `none` if it has none, `connectivity` for the state |
 | `{id}` | The `id` of the value, `state` for the state. Required |
 
 For example `topic = "home/{host}/{sensor}/{id}"` publishes the CPU usage on `home/my-pc/cpu/cpu_usage` and the state on `home/my-pc/lunasense/state`. A topic cannot start with `$` or `/`, contain `//` or the wildcards `#` and `+`. A value whose topic is the one of the state is skipped with a warning: with the default `topic`, a value with the id `state`. The ids of the default sensors start with the sensor name, so none of them is `state`.
 
-The MQTT client id is `lunasense-<host>`: two machines need different hostnames.
+The MQTT client id is `lunasense-<host>`: two machines need different `host`.
 
 - Messages are published with QoS 1, the keep alive is 30 seconds. A broker that does not read what is sent for 10 seconds is considered gone and the daemon reconnects.
 - At most 100 messages wait for their acknowledgement (or the Receive Maximum of the broker if lower): when the broker does not acknowledge them, the next messages are dropped and a warning is logged once.
@@ -332,7 +333,7 @@ With MQTT 5:
 
 ## Home Assistant
 
-With `homeassistant` set, the machine is registered as a Home Assistant device named after its hostname. Discovery messages are published on start, on every reconnection and then once a minute. `homeassistant` is the template of their topic, with the placeholders of `topic` and `{component}`: `sensor`, or `binary_sensor` for the state. With `homeassistant = "homeassistant/{component}/{host}_{id}/config"`:
+With `homeassistant` set, the machine is registered as a Home Assistant device named after `host`. Discovery messages are published on start, on every reconnection and then once a minute. `homeassistant` is the template of their topic, with the placeholders of `topic` and `{component}`: `sensor`, or `binary_sensor` for the state. With `homeassistant = "homeassistant/{component}/{host}_{id}/config"`:
 
 | Topic | Entity |
 |---|---|
@@ -343,7 +344,7 @@ The template must contain `{component}` and `{id}` and end with `/config`. Its f
 
 ```json
 {
-    "name": "my-pc CPU usage",
+    "name": "CPU usage",
     "unit_of_measurement": "%",
     "state_class": "measurement",
     "device": {
@@ -357,6 +358,7 @@ The template must contain `{component}` and `{id}` and end with `/config`. Its f
 }
 ```
 
+- `name` does not contain the machine name: Home Assistant shows the device name in front of it, `my-pc CPU usage`, and makes the entity id `sensor.my_pc_cpu_usage`.
 - `device_class` is set only when the class is not `none`, `unit_of_measurement` only when the value has a unit, `state_class` only when it has one.
 - `expire_after` is 60 seconds, or three periods of the sensor if longer: the sensors become unavailable when the machine stops updating them.
 

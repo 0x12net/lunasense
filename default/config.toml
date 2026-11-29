@@ -48,8 +48,14 @@ mqtt-broker = "localhost"
 # Default: 10
 #update-period = 10
 
+# Name of this machine: {host} in the topics, the MQTT client id
+# (lunasense-<host>), the Home Assistant device and ids. Letters, digits,
+# '-' and '_'. Set it when the hostname is not telling (a container).
+# Default: the hostname, up to its first '.'
+#host = "my-pc"
+
 # Topic of each value. Placeholders:
-#   {host}    the hostname (short, before the first '.')
+#   {host}    the option host, the hostname by default
 #   {sensor}  the sensor name
 #   {class}   the device class of the value, "none" if it has none
 #   {id}      the id of the value (required)

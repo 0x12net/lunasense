@@ -86,7 +86,7 @@ lunasense() {
 plain=(
     "mqtt-broker = '127.0.0.1'"
     "mqtt-broker-port = $PORT"
-    "topic = 'lunasense/pc/{id}'"
+    "host = 'pc'"
     "sensors = ['cpu_load', 'total_memory']"
 )
 
@@ -95,7 +95,7 @@ plain=(
 scenario "MQTT 5 with Home Assistant and credentials" \
     "v=5 with session_expiry=10 and will delay=10, discovery messages, sensor values with expiry=60, OFF then DISCONNECT"
 broker $PORT
-config "${plain[@]}" "homeassistant = 'homeassistant/{component}/pc_{id}/config'" "mqtt-user = 'u'" "mqtt-password = 'p'"
+config "${plain[@]}" "homeassistant = 'homeassistant/{component}/{host}_{id}/config'" "mqtt-user = 'u'" "mqtt-password = 'p'"
 lunasense 2
 show_broker
 
@@ -158,7 +158,7 @@ sensor.class = "none"
 EOF
 chmod 644 "$W/sensors/big.lua"
 broker $PORT --stop-reading
-config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" "sensors = ['big']" "update-period = 1"
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "host = 'pc'" "sensors = ['big']" "update-period = 1"
 lunasense 20
 show_broker
 
@@ -176,7 +176,7 @@ for version in 3.1.1 5; do
     scenario "broker never acknowledging, MQTT $version" \
         "$limit PUBLISH received, then nothing; one 'queue is full' warning; on shutdown OFF left to the last will"
     broker $PORT --no-puback
-    config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" \
+    config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "host = 'pc'" \
         "sensors = [$(IFS=,; echo "${names[*]}")]" "update-period = 1" "mqtt-version = '$version'"
     lunasense 8
     stop_broker
@@ -189,7 +189,7 @@ tls=(
     "mqtt-broker = 'localhost'"
     "mqtt-broker-port = $TLS_PORT"
     "mqtt-tls = true"
-    "topic = 'lunasense/pc/{id}'"
+    "host = 'pc'"
     "sensors = ['cpu_load']"
 )
 
@@ -282,7 +282,7 @@ sensor_script bad_class "" "a/b"
 scenario "endless loop, blocked call, too much memory, invalid class" \
     "4 errors logged once each (timeouts of 2s, the update period), cpu_load published every 2s anyway"
 broker $PORT
-config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" \
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "host = 'pc'" \
     "sensors = ['endless', 'blocked', 'greedy', 'bad_class', 'cpu_load']" "update-period = 2"
 lunasense 9
 show_broker
@@ -292,11 +292,11 @@ scenario "sensor.period" \
 sensor_script every_update ""
 sensor_script slow "sensor.period = 30"
 broker $PORT
-config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" \
-    "sensors = ['every_update', 'slow']" "update-period = 2" "homeassistant = 'homeassistant/{component}/pc_{id}/config'"
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "host = 'pc'" \
+    "sensors = ['every_update', 'slow']" "update-period = 2" "homeassistant = 'homeassistant/{component}/{host}_{id}/config'"
 lunasense 9
 show_broker
-grep -o '"name":"[^ "]* [A-Za-z_]*"\|"expire_after":[0-9]*' "$W/broker.log" | paste - - | sed 's/^/  discovery: /'
+sed -n 's|.*/config {"name":"\([^"]*\)".*"expire_after":\([0-9]*\).*|  discovery: \1 expire_after=\2|p' "$W/broker.log"
 
 scenario "too many values, same id twice" \
     "one warning 'has 1200 values, only the first 1000 are published', 1000 values of many published each run, the second 'same' as same_2"
@@ -309,7 +309,7 @@ lunasense.add{ id = "same", value = 2 }
 EOF
 chmod 644 "$W/sensors/many.lua" "$W/sensors/twice.lua"
 broker $PORT
-config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" \
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "host = 'pc'" \
     "sensors = ['many', 'twice']" "update-period = 2"
 lunasense 5
 stop_broker
@@ -344,7 +344,7 @@ chmod 644 "$W/sensors/params.lua"
 scenario "sensor parameters from the file and the environment" \
     "devices a, b, c from the file, limit 2 from LUNASENSE_SENSOR_PARAMS__LIMIT, *_tx excluded: params_a_rx and params_b_rx only"
 broker $PORT
-config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" "update-period = 2" \
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "host = 'pc'" "update-period = 2" \
     $'[sensors.params]\ndevices = ["a", "b", "c"]\nexclude = ["*_tx"]'
 LUNASENSE_SENSOR_PARAMS__LIMIT=2 lunasense 3
 stop_broker
@@ -373,7 +373,7 @@ mkdir -p "$W/all"
 cp -r "$ROOT/default/sensors" "$W/all/"
 chmod 755 "$W/all/sensors"
 chmod 644 "$W"/all/sensors/*.lua
-printf '%s\n' "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" "homeassistant = 'homeassistant/{component}/pc_{id}/config'" \
+printf '%s\n' "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "host = 'pc'" "homeassistant = 'homeassistant/{component}/{host}_{id}/config'" \
     "update-period = 2" > "$W/all/config.toml"
 (cd "$ROOT/default/sensors" && ls ./*.lua | sed 's|^\./\(.*\)\.lua$|[sensors.\1]|') >> "$W/all/config.toml"
 chmod 600 "$W/all/config.toml"

@@ -59,6 +59,9 @@ pub struct Configuration {
     /// set. See `homeassistant`.
     #[serde(rename = "homeassistant")]
     homeassistant_text: Option<String>,
+    /// Name of this machine, the hostname if not set: see `host`.
+    #[serde(rename = "host")]
+    host_text: Option<String>,
 
     #[serde(rename = "mqtt-broker")]
     pub mqtt_broker: String,
@@ -176,6 +179,7 @@ const KEYS: &[(&str, Kind)] = &[
     ("sensors", Kind::Sensors),
     ("sensors-path", Kind::String),
     ("update-period", Kind::Integer),
+    ("host", Kind::String),
     ("topic", Kind::String),
     ("homeassistant", Kind::String),
     ("mqtt-broker", Kind::String),
@@ -456,15 +460,26 @@ impl Configuration {
         Ok(config)
     }
 
-    fn set_templates(&mut self, host: String) -> Result<(), String> {
-        if host.is_empty() {
-            return Err(String::from("the hostname cannot be read"));
-        }
-        if !is_identifier(&host) {
-            return Err(format!(
-                "the hostname '{host}' must contain only letters, digits, '-' and '_': it is used in topics and Home Assistant ids"
-            ));
-        }
+    fn set_templates(&mut self, hostname: String) -> Result<(), String> {
+        let host = match &self.host_text {
+            Some(host) if !is_identifier(host) => {
+                return Err(format!(
+                    "host '{host}' must contain only letters, digits, '-' and '_': it is used in topics and Home Assistant ids"
+                ));
+            }
+            Some(host) => host.clone(),
+            None if hostname.is_empty() => {
+                return Err(String::from(
+                    "the hostname cannot be read, set the option host",
+                ));
+            }
+            None if !is_identifier(&hostname) => {
+                return Err(format!(
+                    "the hostname '{hostname}' must contain only letters, digits, '-' and '_': it is used in topics and Home Assistant ids, set the option host"
+                ));
+            }
+            None => hostname,
+        };
 
         self.topic = Template::parse(
             "topic",
@@ -551,6 +566,22 @@ mod tests {
                     .unwrap();
             assert!(error.contains("hostname"), "{error}");
         }
+
+        // The option host replaces the hostname, even a bad one.
+        for hostname in ["pc", "", "my_pc!"] {
+            let config = Configuration::parse_with_host(
+                "mqtt-broker = 'b'\nhost = 'web-1'\n",
+                [],
+                hostname.to_string(),
+            )
+            .unwrap();
+            assert_eq!("web-1", config.host);
+            assert_eq!("lunasense/web-1/{id}", config.topic.as_str());
+        }
+        let config = parse_env("mqtt-broker = 'b'\n", &[("LUNASENSE_HOST", "env-pc")]).unwrap();
+        assert_eq!("env-pc", config.host);
+        let error = parse("mqtt-broker = 'b'\nhost = 'my.pc'\n").err().unwrap();
+        assert!(error.contains("host 'my.pc'"), "{error}");
     }
 
     #[test]

@@ -102,7 +102,7 @@ now() {
 base=(
     "mqtt-broker = '127.0.0.1'"
     "mqtt-broker-port = $PORT"
-    "topic = 'lunasense/pc/{id}'"
+    "host = 'pc'"
     "mqtt-user = 'lunasense'"
     "mqtt-password = 'secret'"
 )
@@ -114,7 +114,7 @@ for version in 5 3.1.1; do
     esac
     scenario "MQTT $version with Home Assistant" "connected as $level in the Mosquitto log, all the messages received, OFF at the end"
     subscribe '#'
-    config "${base[@]}" "mqtt-version = '$version'" "sensors = ['cpu_load', 'total_memory']" "homeassistant = 'homeassistant/{component}/pc_{id}/config'"
+    config "${base[@]}" "mqtt-version = '$version'" "sensors = ['cpu_load', 'total_memory']" "homeassistant = 'homeassistant/{component}/{host}_{id}/config'"
     start=$(now)
     timeout -s INT 2.5 "$LUNASENSE" -c "$W/config.toml" 2>&1 | show_msm
     docker logs "$CONTAINER" 2>&1 | grep "as lunasense-" | tail -1 | sed 's/^[0-9]*: /  mosquitto: /'
