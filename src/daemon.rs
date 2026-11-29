@@ -6,8 +6,8 @@ use log::*;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::{MissedTickBehavior, interval};
 
-use crate::configuration::Configuration;
-use crate::home_assistant::{DEFAULT_EXPIRE_AFTER, Discovery};
+use crate::configuration::{Configuration, STATE_CLASS, STATE_ID, STATE_SENSOR};
+use crate::home_assistant::{self, DEFAULT_EXPIRE_AFTER, Discovery};
 use crate::message::Message;
 use crate::mqtt;
 use crate::permissions;
@@ -31,7 +31,10 @@ pub struct Daemon {
     config: Configuration,
     mqtt_options: Option<mqtt::Options>,
     sensors: Vec<Sensor>,
-    discovery: Discovery,
+    /// None without Home Assistant.
+    discovery: Option<Discovery>,
+    /// Topic of the ON/OFF state of the machine.
+    state_topic: String,
     /// Messages are dropped because the MQTT queue is full.
     dropping: bool,
     /// The sensor publishing each id.
@@ -44,7 +47,7 @@ pub struct Daemon {
 
 impl Daemon {
     pub fn new(config: Configuration) -> Result<Daemon, String> {
-        info!("Daemon for {} starting", config.client_id);
+        info!("Daemon for {} starting", config.host);
 
         let tls = if config.mqtt_tls {
             Some(tls::client_config(&config)?)
@@ -55,7 +58,8 @@ impl Daemon {
         let mqtt_options = mqtt::Options {
             host: config.mqtt_broker.clone(),
             port: config.broker_port(),
-            client_id: config.client_id.clone(),
+            // Unique on the broker as long as the hostnames are.
+            client_id: format!("lunasense-{}", config.host),
             username: config.mqtt_user.clone(),
             password: config.mqtt_password.clone(),
             // The broker publishes OFF by itself if the connection is lost.
@@ -73,7 +77,7 @@ impl Daemon {
 
         let mut sensors = Vec::with_capacity(config.sensors.len());
 
-        for name in &config.sensors {
+        for (name, sensor_config) in &config.sensors {
             let path = config.sensors_path.join(format!("{name}.lua"));
             info!("Loading sensor {name} from {}", path.display());
             permissions::check_script(&path)?;
@@ -84,8 +88,8 @@ impl Daemon {
             sensors.push(Sensor::new(
                 name.clone(),
                 script,
-                &config.prefix,
-                &config.client_id,
+                sensor_config,
+                &config.topic,
                 Duration::from_secs(config.update_period),
                 sensor_timeout(&config),
             )?);
@@ -93,6 +97,7 @@ impl Daemon {
 
         Ok(Daemon {
             discovery: Discovery::new(&config),
+            state_topic: state_topic(&config),
             config,
             mqtt_options: Some(mqtt_options),
             sensors,
@@ -154,7 +159,7 @@ impl Daemon {
                 cycles_counter = 0;
             }
 
-            let register = self.config.homeassistant && cycles_counter == 0;
+            let register = self.discovery.is_some() && cycles_counter == 0;
             self.publish_cycle(&client, register).await;
 
             cycles_counter = (cycles_counter + 1) % register_every;
@@ -184,8 +189,8 @@ impl Daemon {
     async fn publish_cycle(&mut self, client: &mqtt::Client, register: bool) {
         let mut messages = vec![self.state_message(true)];
 
-        if register {
-            messages.push(self.discovery.connectivity(&state_topic(&self.config)));
+        if let (true, Some(discovery)) = (register, &self.discovery) {
+            messages.push(discovery.connectivity(&self.state_topic));
         }
 
         // The sensors whose period is elapsed run in parallel, each in its
@@ -206,6 +211,20 @@ impl Daemon {
             // an id belongs to the first sensor publishing it.
             let mut owned = Vec::new();
             for reading in sensor.readings() {
+                // With a topic template without {sensor} and {class}.
+                if sensor.topic(reading) == self.state_topic {
+                    if self
+                        .warned_duplicates
+                        .insert((sensor.name().to_string(), reading.id.clone()))
+                    {
+                        warn!(
+                            "Sensor {} publishes the id '{}' on the topic of the state of the machine, this value is skipped",
+                            sensor.name(),
+                            reading.id
+                        );
+                    }
+                    continue;
+                }
                 let owner = self
                     .owners
                     .entry(reading.id.clone())
@@ -228,11 +247,16 @@ impl Daemon {
             // All the values are registered again periodically, a sensor not
             // due this time with its last values. A new value (a rate after
             // its first run, a new device) is registered right away.
-            if self.config.homeassistant {
+            if let Some(discovery) = &self.discovery {
                 for reading in readings.clone() {
                     if register || !self.registered.contains(&reading.id) {
                         let topic = sensor.topic(reading);
-                        messages.push(self.discovery.sensor(reading, &topic, sensor.period()));
+                        messages.push(discovery.sensor(
+                            sensor.name(),
+                            reading,
+                            &topic,
+                            sensor.period(),
+                        ));
                         self.registered.insert(reading.id.clone());
                     }
                 }
@@ -241,7 +265,11 @@ impl Daemon {
             // Only new values: an old one would look fresh.
             if outcome == Outcome::Updated {
                 // Values older than their Home Assistant expiration are useless.
-                let expiry = u32::try_from(self.discovery.expire_after(sensor.period())).ok();
+                let expiry = u32::try_from(home_assistant::expire_after(
+                    self.config.update_period,
+                    sensor.period(),
+                ))
+                .ok();
                 // A sensor running less often than the updates is retained:
                 // a restarted subscriber gets its value without waiting for
                 // the next run. With MQTT 5 the broker drops it once expired.
@@ -278,7 +306,7 @@ impl Daemon {
 
     fn state_message(&self, state: bool) -> Message {
         Message {
-            topic: state_topic(&self.config),
+            topic: self.state_topic.clone(),
             value: String::from(if state { "ON" } else { "OFF" }),
             retain: true,
             expiry: None,
@@ -286,6 +314,12 @@ impl Daemon {
     }
 }
 
+/// The topic of a value of the sensor "lunasense", class "connectivity",
+/// id "state".
 fn state_topic(config: &Configuration) -> String {
-    format!("{}/{}/state", config.prefix, config.client_id)
+    config.topic.render(&[
+        ("sensor", STATE_SENSOR),
+        ("class", STATE_CLASS),
+        ("id", STATE_ID),
+    ])
 }

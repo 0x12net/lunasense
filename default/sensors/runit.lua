@@ -2,8 +2,8 @@
 -- Source: <service directory>/*/supervise/status
 
 -- Settings
-local service_dir = "/etc/service"
-local max_values = 1000
+local service_dir = lunasense.setting("service_dir", "/etc/service")
+local max_values = lunasense.setting("max_values", 1000)
 
 -- supervise/status, written by runsv (runit's runsv.c, read the same way by node_exporter):
 -- 12 bytes TAI64N time of the last change, pid (4 bytes little endian), paused, want ('u'/'d'),

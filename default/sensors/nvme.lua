@@ -1,9 +1,9 @@
 -- nvme: model, serial, firmware and state per NVMe controller, size and used space per namespace
 -- Source: /sys/class/nvme/<controller>/{model,serial,firmware_rev,state,<namespace>/{size,nuse,queue/logical_block_size}}
 -- Settings
-local nvme_path = "/sys/class/nvme"
+local nvme_path = lunasense.setting("nvme_path", "/sys/class/nvme")
 -- Reading nuse makes the kernel query the controller (node_exporter --collector.nvme.namespace-usage)
-local namespace_usage = true
+local namespace_usage = lunasense.setting("namespace_usage", true)
 
 local function trimmed(path)
 	local text = lunasense.read(path)

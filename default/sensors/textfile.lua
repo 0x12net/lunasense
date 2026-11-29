@@ -3,8 +3,8 @@
 
 -- Settings
 -- node_exporter --collector.textfile.directory (no default there; the usual one of its packages).
-local directory = "/var/lib/lunasense/textfile"
-local max_values = 1000
+local directory = lunasense.setting("directory", "/var/lib/lunasense/textfile")
+local max_values = lunasense.setting("max_values", 1000)
 
 -- Each sample becomes a value: id from the metric name and labels, e.g.
 -- `backup_age_seconds{job="db"} 3600` -> textfile_backup_age_seconds_job_db.

@@ -1,9 +1,9 @@
 -- xfs: main XFS operation rates per device (extents, block mapping, directory, inode, log, read/write calls)
 -- Source: /sys/fs/xfs/<device>/stats/stats
 -- Settings
-local xfs_path = "/sys/fs/xfs"
+local xfs_path = lunasense.setting("xfs_path", "/sys/fs/xfs")
 -- Published counters: line name, position in the line, id and name (a subset of the 39 of node_exporter)
-local counters = {
+local counters = lunasense.setting("counters", {
 	{ "extent_alloc", 1, "extents_allocated", "extents allocated" },
 	{ "extent_alloc", 3, "extents_freed", "extents freed" },
 	{ "blk_map", 1, "block_map_reads", "block map reads" },
@@ -16,7 +16,7 @@ local counters = {
 	{ "log", 1, "log_writes", "log writes" },
 	{ "rw", 1, "write_calls", "write calls" },
 	{ "rw", 2, "read_calls", "read calls" },
-}
+})
 
 for _, device in ipairs(lunasense.list(xfs_path)) do
 	local path = xfs_path .. "/" .. device .. "/stats/stats"

@@ -2,12 +2,12 @@
 -- Source: /sys/class/hwmon/hwmon*/{name,*_input,*_label,device/}, readlink for the chip device names
 
 -- Settings
-local hwmon_dir = "/sys/class/hwmon"
+local hwmon_dir = lunasense.setting("hwmon_dir", "/sys/class/hwmon")
 -- Lua patterns: chips (by chip id, e.g. "coretemp", "nvme_nvme0") and sensors
 -- ("<chip>;<sensor>", e.g. "nct6775;fan3") to ignore. node_exporter has no filter by default.
-local chip_exclude = {}
-local sensor_exclude = {}
-local max_values = 1000
+local chip_exclude = lunasense.setting("chip_exclude", {})
+local sensor_exclude = lunasense.setting("sensor_exclude", {})
+local max_values = lunasense.setting("max_values", 1000)
 
 -- Kind of sensor: unit, device class, scale from the sysfs unit, name of the kind.
 local kinds = {

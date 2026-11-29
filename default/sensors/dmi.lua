@@ -2,7 +2,7 @@
 -- Source: /sys/class/dmi/id/*
 
 -- Settings
-local dmi_dir = "/sys/class/dmi/id"
+local dmi_dir = lunasense.setting("dmi_dir", "/sys/class/dmi/id")
 
 sensor.period = 3600
 

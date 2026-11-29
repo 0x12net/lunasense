@@ -56,9 +56,24 @@ scenario() {
     echo "expected: $2"
 }
 
-# Writes the configuration, one argument per line.
+# Writes the configuration, one argument per line. "sensors = ['a', 'b']"
+# becomes the tables [sensors.a] and [sensors.b]: they go after the other
+# lines, with the arguments that start with '['.
 config() {
-    printf '%s\n' "$@" > "$W/config.toml"
+    local line name tables=()
+    : > "$W/config.toml"
+    for line in "$@"; do
+        if [[ $line =~ ^sensors\ =\ \[(.*)\]$ ]]; then
+            for name in $(echo "${BASH_REMATCH[1]}" | tr -d "' " | tr , ' '); do
+                tables+=("[sensors.$name]")
+            done
+        elif [[ $line == \[* ]]; then
+            tables+=("$line")
+        else
+            printf '%s\n' "$line" >> "$W/config.toml"
+        fi
+    done
+    [ ${#tables[@]} -eq 0 ] || printf '%s\n' "${tables[@]}" >> "$W/config.toml"
     chmod 600 "$W/config.toml"
 }
 
@@ -87,7 +102,7 @@ now() {
 base=(
     "mqtt-broker = '127.0.0.1'"
     "mqtt-broker-port = $PORT"
-    "client-id = 'pc'"
+    "topic = 'lunasense/pc/{id}'"
     "mqtt-user = 'lunasense'"
     "mqtt-password = 'secret'"
 )
@@ -99,10 +114,10 @@ for version in 5 3.1.1; do
     esac
     scenario "MQTT $version with Home Assistant" "connected as $level in the Mosquitto log, all the messages received, OFF at the end"
     subscribe '#'
-    config "${base[@]}" "mqtt-version = '$version'" "sensors = ['cpu_load', 'total_memory']" "homeassistant = true"
+    config "${base[@]}" "mqtt-version = '$version'" "sensors = ['cpu_load', 'total_memory']" "homeassistant = 'homeassistant/{component}/pc_{id}/config'"
     start=$(now)
     timeout -s INT 2.5 "$LUNASENSE" -c "$W/config.toml" 2>&1 | show_msm
-    docker logs "$CONTAINER" 2>&1 | grep "as pc " | tail -1 | sed 's/^[0-9]*: /  mosquitto: /'
+    docker logs "$CONTAINER" 2>&1 | grep "as lunasense-" | tail -1 | sed 's/^[0-9]*: /  mosquitto: /'
     received "$start"
 done
 

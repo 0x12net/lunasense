@@ -1,8 +1,8 @@
 -- ipvs: IPVS (Linux virtual server) connection, packet and byte rates, services, backends and their connections
 -- Source: /proc/net/ip_vs_stats, /proc/net/ip_vs
 -- Settings
-local stats_path = "/proc/net/ip_vs_stats"
-local services_path = "/proc/net/ip_vs"
+local stats_path = lunasense.setting("stats_path", "/proc/net/ip_vs_stats")
+local services_path = lunasense.setting("services_path", "/proc/net/ip_vs")
 
 local file = io.open(stats_path, "r")
 if not file then

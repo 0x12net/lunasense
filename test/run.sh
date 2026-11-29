@@ -53,9 +53,24 @@ show_broker() {
     cut -c1-140 "$W/broker.log" | sed 's/^/  broker: /'
 }
 
-# Writes the configuration, one argument per line.
+# Writes the configuration, one argument per line. "sensors = ['a', 'b']"
+# becomes the tables [sensors.a] and [sensors.b]: they go after the other
+# lines, with the arguments that start with '['.
 config() {
-    printf '%s\n' "$@" > "$W/config.toml"
+    local line name tables=()
+    : > "$W/config.toml"
+    for line in "$@"; do
+        if [[ $line =~ ^sensors\ =\ \[(.*)\]$ ]]; then
+            for name in $(echo "${BASH_REMATCH[1]}" | tr -d "' " | tr , ' '); do
+                tables+=("[sensors.$name]")
+            done
+        elif [[ $line == \[* ]]; then
+            tables+=("$line")
+        else
+            printf '%s\n' "$line" >> "$W/config.toml"
+        fi
+    done
+    [ ${#tables[@]} -eq 0 ] || printf '%s\n' "${tables[@]}" >> "$W/config.toml"
     chmod 600 "$W/config.toml"
 }
 
@@ -71,7 +86,7 @@ lunasense() {
 plain=(
     "mqtt-broker = '127.0.0.1'"
     "mqtt-broker-port = $PORT"
-    "client-id = 'pc'"
+    "topic = 'lunasense/pc/{id}'"
     "sensors = ['cpu_load', 'total_memory']"
 )
 
@@ -80,7 +95,7 @@ plain=(
 scenario "MQTT 5 with Home Assistant and credentials" \
     "v=5 with session_expiry=10 and will delay=10, discovery messages, sensor values with expiry=60, OFF then DISCONNECT"
 broker $PORT
-config "${plain[@]}" "homeassistant = true" "mqtt-user = 'u'" "mqtt-password = 'p'"
+config "${plain[@]}" "homeassistant = 'homeassistant/{component}/pc_{id}/config'" "mqtt-user = 'u'" "mqtt-password = 'p'"
 lunasense 2
 show_broker
 
@@ -122,7 +137,7 @@ show_broker
 
 scenario "message refused, retain not available" \
     "warnings for retain and for the refused cpu_load (Not authorized), state published without retain"
-broker $PORT --deny lunasense/pc/None/cpu_load --no-retain
+broker $PORT --deny lunasense/pc/cpu_load --no-retain
 config "${plain[@]}"
 lunasense 1.5
 show_broker
@@ -139,17 +154,17 @@ cat > "$W/sensors/big.lua" << 'EOF'
 sensor.value = string.rep("x", 1000000)
 sensor.name = "Big"
 sensor.id = "big"
-sensor.class = "None"
+sensor.class = "none"
 EOF
 chmod 644 "$W/sensors/big.lua"
 broker $PORT --stop-reading
-config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "client-id = 'pc'" "sensors = ['big']" "update-period = 1"
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" "sensors = ['big']" "update-period = 1"
 lunasense 20
 show_broker
 
 names=()
 for i in $(seq -w 1 30); do
-    printf "sensor.value = '1'\nsensor.name = 's%s'\nsensor.id = 's%s'\nsensor.class = 'None'\n" "$i" "$i" > "$W/sensors/s$i.lua"
+    printf "sensor.value = '1'\nsensor.name = 's%s'\nsensor.id = 's%s'\nsensor.class = 'none'\n" "$i" "$i" > "$W/sensors/s$i.lua"
     chmod 644 "$W/sensors/s$i.lua"
     names+=("'s$i'")
 done
@@ -161,7 +176,7 @@ for version in 3.1.1 5; do
     scenario "broker never acknowledging, MQTT $version" \
         "$limit PUBLISH received, then nothing; one 'queue is full' warning; on shutdown OFF left to the last will"
     broker $PORT --no-puback
-    config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "client-id = 'pc'" \
+    config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" \
         "sensors = [$(IFS=,; echo "${names[*]}")]" "update-period = 1" "mqtt-version = '$version'"
     lunasense 8
     stop_broker
@@ -174,7 +189,7 @@ tls=(
     "mqtt-broker = 'localhost'"
     "mqtt-broker-port = $TLS_PORT"
     "mqtt-tls = true"
-    "client-id = 'pc'"
+    "topic = 'lunasense/pc/{id}'"
     "sensors = ['cpu_load']"
 )
 
@@ -229,6 +244,12 @@ config "${plain[@]}"
 lunasense 1
 chmod 644 "$W/sensors/cpu_load.lua"
 
+scenario "configuration writable by everyone" "refused, exit"
+config "${plain[@]}"
+chmod 646 "$W/config.toml"
+lunasense 1
+chmod 600 "$W/config.toml"
+
 scenario "sensor writable by its group" "warning"
 chmod 664 "$W/sensors/cpu_load.lua"
 config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = 1" "sensors = ['cpu_load']"
@@ -249,7 +270,7 @@ sensor_script() {
         echo "sensor.value = '1'"
         echo "sensor.name = '$1'"
         echo "sensor.id = '$1'"
-        echo "sensor.class = '${3:-None}'"
+        echo "sensor.class = '${3:-none}'"
     } > "$W/sensors/$1.lua"
     chmod 644 "$W/sensors/$1.lua"
 }
@@ -261,7 +282,7 @@ sensor_script bad_class "" "a/b"
 scenario "endless loop, blocked call, too much memory, invalid class" \
     "4 errors logged once each (timeouts of 2s, the update period), cpu_load published every 2s anyway"
 broker $PORT
-config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "client-id = 'pc'" \
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" \
     "sensors = ['endless', 'blocked', 'greedy', 'bad_class', 'cpu_load']" "update-period = 2"
 lunasense 9
 show_broker
@@ -271,11 +292,11 @@ scenario "sensor.period" \
 sensor_script every_update ""
 sensor_script slow "sensor.period = 30"
 broker $PORT
-config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "client-id = 'pc'" \
-    "sensors = ['every_update', 'slow']" "update-period = 2" "homeassistant = true"
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" \
+    "sensors = ['every_update', 'slow']" "update-period = 2" "homeassistant = 'homeassistant/{component}/pc_{id}/config'"
 lunasense 9
 show_broker
-grep -o '"name":"pc [A-Za-z_]*"\|"expire_after":[0-9]*' "$W/broker.log" | paste - - | sed 's/^/  discovery: /'
+grep -o '"name":"[^ "]* [A-Za-z_]*"\|"expire_after":[0-9]*' "$W/broker.log" | paste - - | sed 's/^/  discovery: /'
 
 scenario "too many values, same id twice" \
     "one warning 'has 1200 values, only the first 1000 are published', 1000 values of many published each run, the second 'same' as same_2"
@@ -288,11 +309,55 @@ lunasense.add{ id = "same", value = 2 }
 EOF
 chmod 644 "$W/sensors/many.lua" "$W/sensors/twice.lua"
 broker $PORT
-config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "client-id = 'pc'" \
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" \
     "sensors = ['many', 'twice']" "update-period = 2"
 lunasense 5
 stop_broker
-echo "  broker: $(grep -c 'PUBLISH.*lunasense/pc/None/v[0-9]' "$W/broker.log") values of many, $(grep -o 'lunasense/pc/None/same[_0-9]* ' "$W/broker.log" | sort | uniq -c | tr -s ' ' | paste -sd,)"
+echo "  broker: $(grep -c 'PUBLISH.*lunasense/pc/v[0-9]' "$W/broker.log") values of many, $(grep -o 'lunasense/pc/same[_0-9]* ' "$W/broker.log" | sort | uniq -c | tr -s ' ' | paste -sd,)"
+
+scenario "topic and homeassistant templates" \
+    "values on home/<host>/<sensor>/<id>, state on home/<host>/lunasense/state, discovery on ha/<host>/<component>/<id>/config; one warning for the value 'state' of sensor lunasense, skipped"
+cat > "$W/sensors/lunasense.lua" << 'EOF'
+lunasense.add{ id = "state", value = 1 }
+lunasense.add{ id = "other", value = 2 }
+EOF
+chmod 644 "$W/sensors/lunasense.lua"
+broker $PORT
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'home/{host}/{sensor}/{id}'" \
+    "homeassistant = 'ha/{host}/{component}/{id}/config'" "sensors = ['cpu_load', 'lunasense']" "update-period = 2"
+lunasense 3
+stop_broker
+grep PUBLISH "$W/broker.log" | awk '{print "  broker: " $3 " " $4}' | sort | uniq -c
+
+cat > "$W/sensors/params.lua" << 'EOF'
+local devices = lunasense.setting("devices", { "eth0" })
+local limit = lunasense.setting("limit", 10)
+for i, device in ipairs(devices) do
+    if i <= limit then
+        lunasense.add{ id = "params_" .. device .. "_rx", value = i }
+        lunasense.add{ id = "params_" .. device .. "_tx", value = i }
+    end
+end
+EOF
+chmod 644 "$W/sensors/params.lua"
+
+scenario "sensor parameters from the file and the environment" \
+    "devices a, b, c from the file, limit 2 from LUNASENSE_SENSOR_PARAMS__LIMIT, *_tx excluded: params_a_rx and params_b_rx only"
+broker $PORT
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" "update-period = 2" \
+    $'[sensors.params]\ndevices = ["a", "b", "c"]\nexclude = ["*_tx"]'
+LUNASENSE_SENSOR_PARAMS__LIMIT=2 lunasense 3
+stop_broker
+grep PUBLISH "$W/broker.log" | grep params | awk '{print "  broker: " $4 " " $5}' | sort | uniq -c
+
+scenario "unknown sensor setting, wrong type" \
+    "error 'unknown setting devcies ... settings of this sensor are: devices, limit', error 'setting limit: a number is expected, not a string'"
+broker $PORT
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" $'[sensors.params]\ndevcies = ["a"]'
+lunasense 1.5
+config "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" $'[sensors.params]\nlimit = "two"'
+lunasense 1.5
+stop_broker
 
 # Default sensors
 
@@ -308,9 +373,9 @@ mkdir -p "$W/all"
 cp -r "$ROOT/default/sensors" "$W/all/"
 chmod 755 "$W/all/sensors"
 chmod 644 "$W"/all/sensors/*.lua
-all_sensors=$(cd "$ROOT/default/sensors" && ls ./*.lua | sed "s|^\./||;s|\.lua$||;s|.*|'&'|" | paste -sd,)
-printf '%s\n' "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "client-id = 'pc'" "homeassistant = true" \
-    "update-period = 2" "sensors = [$all_sensors]" > "$W/all/config.toml"
+printf '%s\n' "mqtt-broker = '127.0.0.1'" "mqtt-broker-port = $PORT" "topic = 'lunasense/pc/{id}'" "homeassistant = 'homeassistant/{component}/pc_{id}/config'" \
+    "update-period = 2" > "$W/all/config.toml"
+(cd "$ROOT/default/sensors" && ls ./*.lua | sed 's|^\./\(.*\)\.lua$|[sensors.\1]|') >> "$W/all/config.toml"
 chmod 600 "$W/all/config.toml"
 broker $PORT
 timeout -s INT 7 "$LUNASENSE" -c "$W/all/config.toml" 2>&1 | grep -v "Loading sensor" | show_msm
@@ -321,16 +386,16 @@ echo "  registered: $(grep -c '^homeassistant/sensor/' "$W/topics.log") ($(grep 
 
 # Configuration errors
 
-scenario "client-id with a dot" "error naming client-id"
-config "mqtt-broker = 'b'" "client-id = 'my.pc'"
+scenario "topic without {id}" "error naming topic and {id}"
+config "mqtt-broker = 'b'" "topic = 'lunasense/{host}/{class}'"
 lunasense 1
 
 scenario "sensor name outside the sensors directory" "error naming the sensor"
-config "mqtt-broker = 'b'" "sensors = ['../../etc/x']"
+config "mqtt-broker = 'b'" "[sensors.'../../etc/x']"
 lunasense 1
 
-scenario "prefix with a wildcard" "error naming prefix"
-config "mqtt-broker = 'b'" "prefix = 'home/#'"
+scenario "topic with a wildcard" "error naming topic"
+config "mqtt-broker = 'b'" "topic = 'home/#/{id}'"
 lunasense 1
 
 scenario "unknown option" "error naming the option"
@@ -341,7 +406,7 @@ scenario "invalid environment variable" "error naming the variable"
 config "mqtt-broker = 'b'"
 LUNASENSE_UPDATE_PERIOD=ten lunasense 1
 
-scenario "configuration from the environment only" "error for the missing LUNASENSE_CONFIG file, then starts as env-pc without a file"
+scenario "configuration from the environment only" "error for the missing LUNASENSE_CONFIG file, then starts for the hostname without a file"
 LUNASENSE_CONFIG=/nonexistent/config.toml timeout -s INT 1 "$LUNASENSE" 2>&1 | show_msm
-LUNASENSE_MQTT_BROKER=127.0.0.1 LUNASENSE_MQTT_BROKER_PORT=1 LUNASENSE_CLIENT_ID=env-pc \
+LUNASENSE_MQTT_BROKER=127.0.0.1 LUNASENSE_MQTT_BROKER_PORT=1 LUNASENSE_TOPIC='env/{host}/{id}' \
     timeout -s INT 1 "$LUNASENSE" 2>&1 | show_msm

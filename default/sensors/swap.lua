@@ -1,7 +1,7 @@
 -- swap: size, used space and priority of each swap device or file
 -- Source: /proc/swaps
 -- Settings
-local swaps_path = "/proc/swaps"
+local swaps_path = lunasense.setting("swaps_path", "/proc/swaps")
 
 local header = true
 for line in lunasense.lines(swaps_path) do

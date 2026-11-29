@@ -1,9 +1,9 @@
 -- nfs: NFS client RPC rates (calls, retransmissions) and rates of the main operations, all NFS versions summed
 -- Source: /proc/net/rpc/nfs
 -- Settings
-local nfs_path = "/proc/net/rpc/nfs"
+local nfs_path = lunasense.setting("nfs_path", "/proc/net/rpc/nfs")
 -- Main operations and their position (from 0) in the proc2 / proc3 / proc4 lines of the client
-local operations = {
+local operations = lunasense.setting("operations", {
 	{ "read", "reads", proc2 = 6, proc3 = 6, proc4 = 1 },
 	{ "write", "writes", proc2 = 8, proc3 = 7, proc4 = 2 },
 	{ "commit", "commits", proc3 = 21, proc4 = 3 },
@@ -16,7 +16,7 @@ local operations = {
 	{ "remove", "removes", proc2 = 10, proc3 = 12, proc4 = 21 },
 	{ "rename", "renames", proc2 = 11, proc3 = 14, proc4 = 22 },
 	{ "readdir", "directory reads", proc2 = 16, proc3 = 16, proc4 = 29 },
-}
+})
 
 local lines = {}
 for line in lunasense.lines(nfs_path) do

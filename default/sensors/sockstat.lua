@@ -1,7 +1,7 @@
 -- sockstat: sockets in use per protocol (IPv4 and IPv6), orphaned and TIME_WAIT TCP sockets, socket memory
 -- Source: /proc/net/sockstat, /proc/net/sockstat6, getconf PAGESIZE (once)
 -- Settings
-local sockstat_paths = { "/proc/net/sockstat", "/proc/net/sockstat6" }
+local sockstat_paths = lunasense.setting("sockstat_paths", { "/proc/net/sockstat", "/proc/net/sockstat6" })
 
 -- "mem" is in pages: the page size is asked once and kept in a global
 if sockstat_page_size == nil then

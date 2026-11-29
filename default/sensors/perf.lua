@@ -2,11 +2,11 @@
 -- Source: `perf stat -a -x, -e <events> -- sleep <window>`
 
 -- Settings
-local perf = "perf"
+local perf = lunasense.setting("perf", "perf")
 -- Measured window in seconds, each run: the script lasts that long.
-local window = 0.2
+local window = lunasense.setting("window", 0.2)
 -- perf event, id, name. node_exporter's cache profilers (L1, LLC, TLB...) are left out.
-local events = {
+local events = lunasense.setting("events", {
 	{ "cycles", "cpu_cycles", "CPU cycles" },
 	{ "instructions", "instructions", "instructions" },
 	{ "branch-instructions", "branch_instructions", "branch instructions" },
@@ -21,7 +21,7 @@ local events = {
 	{ "cpu-migrations", "cpu_migrations", "CPU migrations" },
 	{ "minor-faults", "minor_faults", "minor faults" },
 	{ "major-faults", "major_faults", "major faults" },
-}
+})
 
 -- node_exporter opens the counters with the perf_event_open syscall, impossible from Lua: the perf
 -- tool counts them over a short window instead. System wide counting needs

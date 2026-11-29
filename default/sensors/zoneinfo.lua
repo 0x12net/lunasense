@@ -1,9 +1,9 @@
 -- zoneinfo: memory pages per NUMA node and zone (free, watermarks, sizes, LRU lists) and NUMA allocation rates
 -- Source: /proc/zoneinfo
 -- Settings
-local zoneinfo_path = "/proc/zoneinfo"
+local zoneinfo_path = lunasense.setting("zoneinfo_path", "/proc/zoneinfo")
 -- Zones without any present page (Movable, Device when unused) are skipped
-local skip_empty_zones = true
+local skip_empty_zones = lunasense.setting("skip_empty_zones", true)
 
 -- Fields published by node_exporter: true for a gauge (pages), "rate" for a counter.
 -- Depending on the kernel they appear in the per-node stats or in each zone.

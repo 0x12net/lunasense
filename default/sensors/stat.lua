@@ -1,7 +1,7 @@
 -- stat: context switch, fork, interrupt and softirq rates, running and blocked processes, boot time
 -- Source: /proc/stat
 -- Settings
-local stat_path = "/proc/stat"
+local stat_path = lunasense.setting("stat_path", "/proc/stat")
 
 -- Counters published as rates: field of /proc/stat, id, name.
 local rates = {

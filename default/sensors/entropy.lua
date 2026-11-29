@@ -1,7 +1,7 @@
 -- entropy: entropy available in the kernel random pool and pool size, in bits
 -- Source: /proc/sys/kernel/random/entropy_avail and poolsize
 -- Settings
-local random_dir = "/proc/sys/kernel/random"
+local random_dir = lunasense.setting("random_dir", "/proc/sys/kernel/random")
 
 local available = lunasense.number(random_dir .. "/entropy_avail")
 if available then

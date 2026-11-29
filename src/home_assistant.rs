@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::configuration::Configuration;
+use crate::configuration::{Configuration, STATE_CLASS, STATE_ID, STATE_SENSOR};
 use crate::message::Message;
 use crate::sensor::Reading;
+use crate::template::Template;
 
 /// Minimum time after which Home Assistant marks values as unavailable.
 pub const DEFAULT_EXPIRE_AFTER: u64 = 60;
@@ -34,49 +35,70 @@ struct Descriptor<'a> {
     unique_id: String,
 }
 
+/// Seconds after which Home Assistant marks a value as unavailable: at least
+/// three periods of the sensor, and a couple of missed updates.
+pub fn expire_after(update_period: u64, period: Duration) -> u64 {
+    DEFAULT_EXPIRE_AFTER
+        .max(update_period.saturating_mul(3))
+        .max(period.as_secs().saturating_mul(3))
+}
+
 /// Builds the discovery messages that register this machine on Home Assistant.
 pub struct Discovery {
-    prefix: String,
-    client_id: String,
+    /// Discovery topic: {component}, {sensor}, {class} and {id} to replace.
+    topic: Template,
+    /// Name of this machine.
+    host: String,
     expire_after: u64,
 }
 
-/// Classes that are only used to build the topic and are not
-/// valid Home Assistant device classes.
+/// "none" is only used in the topics, it is not a Home Assistant device
+/// class.
 fn device_class(class: &str) -> Option<&str> {
     match class {
-        "" | "None" | "none" => None,
+        "none" => None,
         class => Some(class),
     }
 }
 
 impl Discovery {
-    pub fn new(config: &Configuration) -> Discovery {
-        Discovery {
-            prefix: config.homeassistant_prefix.clone(),
-            client_id: config.client_id.clone(),
+    /// None if Home Assistant is not enabled.
+    pub fn new(config: &Configuration) -> Option<Discovery> {
+        Some(Discovery {
+            topic: config.homeassistant.clone()?,
+            host: config.host.clone(),
             // Values expire if at least a couple of updates are missed.
-            expire_after: DEFAULT_EXPIRE_AFTER.max(config.update_period.saturating_mul(3)),
-        }
+            expire_after: expire_after(config.update_period, Duration::ZERO),
+        })
     }
 
-    /// Seconds after which Home Assistant marks a value as unavailable:
-    /// at least three periods of the sensor.
     pub fn expire_after(&self, period: Duration) -> u64 {
         self.expire_after.max(period.as_secs().saturating_mul(3))
     }
 
     fn device(&self) -> DeviceDescriptor<'_> {
         DeviceDescriptor {
-            name: &self.client_id,
-            model: &self.client_id,
-            identifiers: &self.client_id,
+            name: &self.host,
+            model: &self.host,
+            identifiers: &self.host,
         }
     }
 
-    fn message(&self, component: &str, object_id: &str, descriptor: &Descriptor) -> Message {
+    fn message(
+        &self,
+        component: &str,
+        sensor: &str,
+        class: &str,
+        id: &str,
+        descriptor: &Descriptor,
+    ) -> Message {
         Message {
-            topic: format!("{}/{component}/{object_id}/config", self.prefix),
+            topic: self.topic.render(&[
+                ("component", component),
+                ("sensor", sensor),
+                ("class", class),
+                ("id", id),
+            ]),
             value: serde_json::to_string(descriptor)
                 .expect("Home Assistant descriptor is always serializable"),
             retain: false,
@@ -84,41 +106,47 @@ impl Discovery {
         }
     }
 
-    /// Registers a sensor whose values are published on `state_topic`
-    /// every `period`.
-    pub fn sensor(&self, reading: &Reading, state_topic: &str, period: Duration) -> Message {
-        let unique_id = format!("{}_{}", self.client_id, reading.id);
-
+    /// Registers a value of `sensor` published on `state_topic` every
+    /// `period`.
+    pub fn sensor(
+        &self,
+        sensor: &str,
+        reading: &Reading,
+        state_topic: &str,
+        period: Duration,
+    ) -> Message {
         let descriptor = Descriptor {
-            name: format!("{} {}", self.client_id, reading.name),
+            name: format!("{} {}", self.host, reading.name),
             device_class: device_class(&reading.class),
             unit_of_measurement: reading.unit.as_deref(),
             state_class: reading.state_class.as_deref(),
             device: self.device(),
             expire_after: self.expire_after(period),
             state_topic,
-            unique_id: unique_id.clone(),
+            unique_id: format!("{}_{}", self.host, reading.id),
         };
 
-        self.message("sensor", &unique_id, &descriptor)
+        self.message("sensor", sensor, &reading.class, &reading.id, &descriptor)
     }
 
     /// Registers the ON/OFF connectivity state of this machine.
     pub fn connectivity(&self, state_topic: &str) -> Message {
         let descriptor = Descriptor {
-            name: format!("{} State", self.client_id),
+            name: format!("{} State", self.host),
             device_class: Some("connectivity"),
             unit_of_measurement: None,
             state_class: None,
             device: self.device(),
             expire_after: self.expire_after,
             state_topic,
-            unique_id: self.client_id.clone(),
+            unique_id: self.host.clone(),
         };
 
         self.message(
             "binary_sensor",
-            &format!("{}_state", self.client_id),
+            STATE_SENSOR,
+            STATE_CLASS,
+            STATE_ID,
             &descriptor,
         )
     }
@@ -128,13 +156,22 @@ impl Discovery {
 mod tests {
     use super::*;
 
-    fn discovery(prefix: &str) -> Discovery {
+    fn discovery(template: &str) -> Discovery {
         Discovery {
-            prefix: prefix.to_string(),
-            client_id: "pc".to_string(),
+            topic: Template::parse(
+                "homeassistant",
+                template,
+                "pc",
+                &["host", "component", "sensor", "class", "id"],
+                &[],
+            )
+            .unwrap(),
+            host: "pc".to_string(),
             expire_after: 60,
         }
     }
+
+    const DEFAULT: &str = "homeassistant/{component}/{host}_{id}/config";
 
     fn data(class: &str, unit: Option<&str>) -> Reading {
         Reading {
@@ -151,9 +188,10 @@ mod tests {
 
     #[test]
     fn sensor_descriptor() {
-        let message = discovery("homeassistant").sensor(
-            &data("None", Some("GB")),
-            "lunasense/pc/None/total_mem",
+        let message = discovery(DEFAULT).sensor(
+            "meminfo",
+            &data("none", Some("GB")),
+            "lunasense/pc/total_mem",
             TEN_SECONDS,
         );
         let json: serde_json::Value = serde_json::from_str(&message.value).unwrap();
@@ -161,7 +199,7 @@ mod tests {
         assert_eq!("homeassistant/sensor/pc_total_mem/config", message.topic);
         assert_eq!("pc Total memory", json["name"]);
         assert_eq!("GB", json["unit_of_measurement"]);
-        assert_eq!("lunasense/pc/None/total_mem", json["state_topic"]);
+        assert_eq!("lunasense/pc/total_mem", json["state_topic"]);
         assert_eq!("pc_total_mem", json["unique_id"]);
         assert_eq!("pc", json["device"]["identifiers"]);
         assert!(json.get("device_class").is_none());
@@ -171,9 +209,10 @@ mod tests {
 
     #[test]
     fn expiration_follows_the_period() {
-        let discovery = discovery("homeassistant");
+        let discovery = discovery(DEFAULT);
         let expire_after = |seconds| {
-            let message = discovery.sensor(&data("None", None), "t", Duration::from_secs(seconds));
+            let message =
+                discovery.sensor("s", &data("none", None), "t", Duration::from_secs(seconds));
             serde_json::from_str::<serde_json::Value>(&message.value).unwrap()["expire_after"]
                 .clone()
         };
@@ -185,8 +224,7 @@ mod tests {
 
     #[test]
     fn device_class_and_unit_are_optional() {
-        let message =
-            discovery("homeassistant").sensor(&data("temperature", None), "t", TEN_SECONDS);
+        let message = discovery(DEFAULT).sensor("s", &data("temperature", None), "t", TEN_SECONDS);
         let json: serde_json::Value = serde_json::from_str(&message.value).unwrap();
 
         assert_eq!("temperature", json["device_class"]);
@@ -194,17 +232,21 @@ mod tests {
     }
 
     #[test]
-    fn custom_prefix() {
-        let discovery = discovery("ha");
-
+    fn topic_template() {
         assert_eq!(
-            "ha/sensor/pc_total_mem/config",
+            "homeassistant/binary_sensor/pc_state/config",
+            discovery(DEFAULT).connectivity("t").topic
+        );
+
+        let discovery = discovery("ha/{component}/{host}/{sensor}-{class}-{id}/config");
+        assert_eq!(
+            "ha/sensor/pc/meminfo-none-total_mem/config",
             discovery
-                .sensor(&data("None", None), "t", TEN_SECONDS)
+                .sensor("meminfo", &data("none", None), "t", TEN_SECONDS)
                 .topic
         );
         assert_eq!(
-            "ha/binary_sensor/pc_state/config",
+            "ha/binary_sensor/pc/lunasense-connectivity-state/config",
             discovery.connectivity("t").topic
         );
     }

@@ -1,10 +1,10 @@
--- filesystem: size, free and available space, used %, inodes and read-only state per mount point
+-- filesystem: size, free and available space, used %, inodes (total, free, used %) and read-only state per mount point
 -- Source: df (one call per run, under a time limit), /proc/self/mounts for the read-only flag
 -- Settings
-local mounts_path = "/proc/self/mounts"
+local mounts_path = lunasense.setting("mounts_path", "/proc/self/mounts")
 -- node_exporter default mount point exclude:
 -- ^/(dev|proc|run/credentials/.+|sys|var/lib/docker/.+|var/lib/containers/storage/.+)($|/)
-local mount_points_exclude = {
+local mount_points_exclude = lunasense.setting("mount_points_exclude", {
 	"^/dev$",
 	"^/dev/",
 	"^/proc$",
@@ -16,22 +16,22 @@ local mount_points_exclude = {
 	"^/var/lib/containers/storage/.",
 	-- Not in node_exporter: Kubernetes pod volumes (several tmpfs mounts per pod)
 	"^/var/lib/kubelet/",
-}
+})
 -- node_exporter default filesystem types exclude
-local fs_types_exclude = {
+local fs_types_exclude = lunasense.setting("fs_types_exclude", {
 	autofs = true, binfmt_misc = true, bpf = true, cgroup = true, cgroup2 = true, configfs = true,
 	debugfs = true, devpts = true, devtmpfs = true, fusectl = true, hugetlbfs = true, iso9660 = true,
 	mqueue = true, nsfs = true, overlay = true, proc = true, procfs = true, pstore = true,
 	rpc_pipefs = true, securityfs = true, selinuxfs = true, squashfs = true, erofs = true,
 	sysfs = true, tracefs = true,
-}
+})
 -- Seconds given to df: a hanging mount point (dead NFS server) must not block the script
-local df_timeout = 3
+local df_timeout = lunasense.setting("df_timeout", 3)
 -- Mount points published at most (7 values each), a safety net on hosts with many mounts
-local max_mounts = 100
+local max_mounts = lunasense.setting("max_mounts", 100)
 -- GNU df gives sizes and file nodes in one call; POSIX df (busybox) is the fallback
-local df_gnu = "df -B1 --output=source,fstype,size,used,avail,itotal,iavail,target"
-local df_posix = "df -P -B1 -T"
+local df_gnu = lunasense.setting("df_gnu", "df -B1 --output=source,fstype,size,used,avail,itotal,iavail,target")
+local df_posix = lunasense.setting("df_posix", "df -P -B1 -T")
 
 local function mount_excluded(mount_point)
 	for _, pattern in ipairs(mount_points_exclude) do
@@ -161,6 +161,13 @@ for _, entry in ipairs(entries) do
 				id = base .. "_ifree",
 				name = name .. " free inodes",
 				value = entry.files_free,
+			}
+			-- Small disks often run out of inodes before space
+			lunasense.add{
+				id = base .. "_iused",
+				name = name .. " inodes used",
+				value = lunasense.round(100 * (entry.files - entry.files_free) / entry.files, 1),
+				unit = "%",
 			}
 		end
 		if read_only[mount_point] ~= nil then

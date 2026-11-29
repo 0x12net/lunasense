@@ -1,7 +1,7 @@
 -- udp_queues: memory allocated in the kernel for UDP datagrams in the send and receive queues, IPv4 and IPv6
 -- Source: /proc/net/udp, /proc/net/udp6
 -- Settings
-local udp_paths = { v4 = "/proc/net/udp", v6 = "/proc/net/udp6" }
+local udp_paths = lunasense.setting("udp_paths", { v4 = "/proc/net/udp", v6 = "/proc/net/udp6" })
 
 for _, ip in ipairs({ "v4", "v6" }) do
 	local path = udp_paths[ip]

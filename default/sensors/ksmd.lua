@@ -1,7 +1,7 @@
 -- ksmd: kernel samepage merging state, shared pages and full scan rate
 -- Source: /sys/kernel/mm/ksm
 -- Settings
-local ksm_dir = "/sys/kernel/mm/ksm"
+local ksm_dir = lunasense.setting("ksm_dir", "/sys/kernel/mm/ksm")
 
 -- Files read by node_exporter: file, name, kind (gauge or rate)
 local files = {

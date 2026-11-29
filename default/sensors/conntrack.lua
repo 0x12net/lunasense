@@ -1,10 +1,10 @@
 -- conntrack: netfilter connection tracking entries, limit and event rates
 -- Source: /proc/sys/net/netfilter/nf_conntrack_{count,max}, /proc/net/stat/nf_conntrack
 -- Settings
-local netfilter_dir = "/proc/sys/net/netfilter"
-local stat_path = "/proc/net/stat/nf_conntrack"
+local netfilter_dir = lunasense.setting("netfilter_dir", "/proc/sys/net/netfilter")
+local stat_path = lunasense.setting("stat_path", "/proc/net/stat/nf_conntrack")
 -- Fields of the statistics file published as rates (summed over the CPUs)
-local stat_fields = {
+local stat_fields = lunasense.setting("stat_fields", {
 	{ "found", "found" },
 	{ "invalid", "invalid" },
 	{ "ignore", "ignored" },
@@ -13,7 +13,7 @@ local stat_fields = {
 	{ "drop", "drops" },
 	{ "early_drop", "early drops" },
 	{ "search_restart", "search restarts" },
-}
+})
 
 local count = lunasense.number(netfilter_dir .. "/nf_conntrack_count")
 if count == nil then

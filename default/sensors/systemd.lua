@@ -2,14 +2,14 @@
 -- Source: `systemctl list-units --all`, `systemctl is-system-running`, `systemctl --version`, `systemd-detect-virt`
 
 -- Settings
-local systemctl = "systemctl"
-local detect_virt = "systemd-detect-virt"
+local systemctl = lunasense.setting("systemctl", "systemctl")
+local detect_virt = lunasense.setting("detect_virt", "systemd-detect-virt")
 -- Units published one by one (active and sub state, e.g. "active (running)"), none by default:
 -- node_exporter publishes every unit, too many values for Home Assistant.
-local watched_units = {
+local watched_units = lunasense.setting("watched_units", {
 	-- "sshd.service",
 	-- "docker.service",
-}
+})
 
 -- node_exporter talks D-Bus to systemd, impossible from Lua: systemctl gives the same data.
 -- The ACTIVE column: active, activating, deactivating, inactive, failed (and reloading, maintenance...).

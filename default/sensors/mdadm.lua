@@ -1,8 +1,8 @@
 -- mdadm: state, disks (active, failed, spare, required, degraded), size and sync progress per software RAID device
 -- Source: /proc/mdstat, /sys/block/<md>/md/degraded
 -- Settings
-local mdstat_path = "/proc/mdstat"
-local sys_block_path = "/sys/block"
+local mdstat_path = lunasense.setting("mdstat_path", "/proc/mdstat")
+local sys_block_path = lunasense.setting("sys_block_path", "/sys/block")
 
 local lines = {}
 for line in lunasense.lines(mdstat_path) do

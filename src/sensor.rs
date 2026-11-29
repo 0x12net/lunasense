@@ -11,7 +11,8 @@ use tokio::sync::oneshot;
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::time::{Instant, timeout_at};
 
-use crate::configuration::is_identifier;
+use crate::configuration::{SensorConfig, is_identifier};
+use crate::template::Template;
 
 /// Memory available to the Lua state of a sensor.
 const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
@@ -70,12 +71,20 @@ struct Script {
     code: String,
     timeout: Duration,
     /// Run after each run of the script: forgets the counters of the
-    /// devices that are gone.
+    /// devices that are gone, reports the unknown settings.
     end_run: Function,
+    /// Patterns of the ids published (all if empty) and not published.
+    include: Vec<String>,
+    exclude: Vec<String>,
 }
 
 impl Script {
-    fn new(name: String, code: String, timeout: Duration) -> mlua::Result<Script> {
+    fn new(
+        name: String,
+        code: String,
+        timeout: Duration,
+        config: SensorConfig,
+    ) -> mlua::Result<Script> {
         let lua = Lua::new();
         lua.set_memory_limit(MEMORY_LIMIT)?;
 
@@ -102,7 +111,8 @@ impl Script {
             lua.create_function(move |_, ()| Ok(start.elapsed().as_secs_f64()))?,
         )?;
         lua.globals().set("lunasense", lunasense)?;
-        let end_run: Function = lua.load(PRELUDE).set_name("prelude").eval()?;
+        let settings = lua_value(&lua, &toml::Value::Table(config.settings))?;
+        let end_run: Function = lua.load(PRELUDE).set_name("prelude").call(settings)?;
 
         Ok(Script {
             lua,
@@ -110,7 +120,15 @@ impl Script {
             code,
             timeout,
             end_run,
+            include: config.include,
+            exclude: config.exclude,
         })
+    }
+
+    /// The value `id` is published: the patterns of the configuration.
+    fn selected(&self, id: &str) -> bool {
+        (self.include.is_empty() || self.include.iter().any(|pattern| glob(pattern, id)))
+            && !self.exclude.iter().any(|pattern| glob(pattern, id))
     }
 
     fn run(&self) -> mlua::Result<Output> {
@@ -136,8 +154,11 @@ impl Script {
         let result = self.lua.load(&self.code).set_name(&self.name).exec();
         // Also after a failed run, without the time limit of the script.
         self.lua.remove_hook();
-        self.end_run.call::<()>(())?;
+        let unknown: Option<String> = self.end_run.call(result.is_ok())?;
         result?;
+        if let Some(unknown) = unknown {
+            return Err(error(unknown));
+        }
 
         let sensor: Table = self.lua.globals().get("sensor")?;
         let period: Option<Value> = sensor.get("period")?;
@@ -158,6 +179,7 @@ impl Script {
 
         // The first values are kept: losing all of them for a few more on a
         // big machine (disks, interfaces, mounts) would be worse.
+        readings.retain(|reading| self.selected(&reading.id));
         let dropped = readings.len().saturating_sub(MAX_READINGS);
         readings.truncate(MAX_READINGS);
 
@@ -213,7 +235,11 @@ fn reading(table: &Table, path: &str) -> mlua::Result<Option<Reading>> {
     };
 
     let id = text("id")?.ok_or_else(|| error(format!("{path}.id is not set")))?;
-    let class = text("class")?.unwrap_or_else(|| String::from("None"));
+    // "none" without a class, also written "None" (older scripts).
+    let class = match text("class")? {
+        Some(class) if !class.eq_ignore_ascii_case("none") => class,
+        _ => String::from("none"),
+    };
 
     // Both are topic levels and parts of Home Assistant ids.
     for (field, value) in [("id", &id), ("class", &class)] {
@@ -271,6 +297,51 @@ fn format_value(value: Value, path: &str) -> mlua::Result<Option<(String, bool)>
     }))
 }
 
+/// `*` matches any text, the other characters match themselves.
+fn glob(pattern: &str, text: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = text.strip_prefix(first) else {
+        return false;
+    };
+    let parts: Vec<&str> = parts.collect();
+    let Some((last, middle)) = parts.split_last() else {
+        return rest.is_empty();
+    };
+    for part in middle {
+        match rest.find(part) {
+            Some(start) => rest = &rest[start + part.len()..],
+            None => return false,
+        }
+    }
+    rest.ends_with(last)
+}
+
+/// A value of the configuration as a Lua value.
+fn lua_value(lua: &Lua, value: &toml::Value) -> mlua::Result<Value> {
+    Ok(match value {
+        toml::Value::String(text) => Value::String(lua.create_string(text)?),
+        toml::Value::Integer(number) => Value::Integer(*number),
+        toml::Value::Float(number) => Value::Number(*number),
+        toml::Value::Boolean(state) => Value::Boolean(*state),
+        toml::Value::Datetime(time) => Value::String(lua.create_string(time.to_string())?),
+        toml::Value::Array(items) => {
+            let table = lua.create_table()?;
+            for (index, item) in items.iter().enumerate() {
+                table.raw_set(index + 1, lua_value(lua, item)?)?;
+            }
+            Value::Table(table)
+        }
+        toml::Value::Table(entries) => {
+            let table = lua.create_table()?;
+            for (key, item) in entries {
+                table.raw_set(key.as_str(), lua_value(lua, item)?)?;
+            }
+            Value::Table(table)
+        }
+    })
+}
+
 /// `sensor.period`: a whole number of seconds, at least 1.
 fn parse_period(value: Value) -> mlua::Result<u64> {
     let seconds = match value {
@@ -310,8 +381,8 @@ pub struct Sensor {
     failing: bool,
     /// The last run had more than MAX_READINGS values.
     truncated: bool,
-    prefix: String,
-    client_id: String,
+    /// Topic of the values: {sensor}, {class} and {id} to replace.
+    topic: Template,
 }
 
 impl Sensor {
@@ -319,8 +390,8 @@ impl Sensor {
     pub fn new(
         name: String,
         code: String,
-        prefix: &str,
-        client_id: &str,
+        config: &SensorConfig,
+        topic: &Template,
         update_period: Duration,
         timeout: Duration,
     ) -> Result<Sensor, String> {
@@ -328,10 +399,11 @@ impl Sensor {
         let (ready, started) = mpsc::sync_channel(1);
 
         let script_name = name.clone();
+        let config = config.clone();
         std::thread::Builder::new()
             .name(format!("sensor {name}"))
             .spawn(move || {
-                let script = match Script::new(script_name, code, timeout) {
+                let script = match Script::new(script_name, code, timeout, config) {
                     Ok(script) => script,
                     Err(error) => {
                         let _ = ready.send(Err(error.to_string()));
@@ -367,8 +439,7 @@ impl Sensor {
             output: None,
             failing: false,
             truncated: false,
-            prefix: prefix.to_string(),
-            client_id: client_id.to_string(),
+            topic: topic.clone(),
         })
     }
 
@@ -502,10 +573,11 @@ impl Sensor {
 
     /// Topic where a value of this sensor is published.
     pub fn topic(&self, reading: &Reading) -> String {
-        format!(
-            "{}/{}/{}/{}",
-            self.prefix, self.client_id, reading.class, reading.id
-        )
+        self.topic.render(&[
+            ("sensor", &self.name),
+            ("class", &reading.class),
+            ("id", &reading.id),
+        ])
     }
 }
 
@@ -526,8 +598,15 @@ mod tests {
         Sensor::new(
             "test".into(),
             code.into(),
-            "prefix",
-            "id",
+            &SensorConfig::default(),
+            &Template::parse(
+                "topic",
+                "prefix/{host}/{sensor}/{class}/{id}",
+                "pc",
+                &["host", "sensor", "class", "id"],
+                &[],
+            )
+            .unwrap(),
             UPDATE_PERIOD,
             timeout,
         )
@@ -560,7 +639,8 @@ mod tests {
         assert_eq!(Outcome::Updated, run(&mut sensor).await);
 
         let reading = &sensor.readings()[0];
-        assert_eq!("prefix/id/None/total_mem", sensor.topic(reading));
+        // "None" of the older scripts is "none".
+        assert_eq!("prefix/pc/test/none/total_mem", sensor.topic(reading));
         assert_eq!("test", reading.value);
         assert_eq!(Some("GB"), reading.unit.as_deref());
         // A string value: no Home Assistant state class.
@@ -598,9 +678,13 @@ mod tests {
         let code = format!("{VALID}\nwhile true do end");
         let mut sensor = sensor(&code, Duration::from_millis(200));
 
+        // With a margin: the script stops itself at its timeout, its answer
+        // comes a little later.
         let start = Instant::now();
-        assert_eq!(Outcome::Failed, run(&mut sensor).await);
-        assert!(start.elapsed() < Duration::from_secs(2));
+        sensor.start(due(&sensor));
+        let outcome = sensor.finish(start + Duration::from_secs(1)).await;
+        assert_eq!(Outcome::Failed, outcome);
+        assert!(start.elapsed() < Duration::from_millis(900));
 
         // The thread is free again: the next run is started.
         sensor.start(due(&sensor));
@@ -737,12 +821,12 @@ mod tests {
             .collect();
         assert_eq!(
             vec![
-                ("a", "1.5", "None", Some("measurement")),
+                ("a", "1.5", "none", Some("measurement")),
                 ("b", "42", "temperature", Some("measurement")),
-                ("c", "text", "None", None),
-                ("d", "ON", "None", None),
-                ("e", "7", "None", Some("total_increasing")),
-                ("f", "0.3", "None", Some("measurement")),
+                ("c", "text", "none", None),
+                ("d", "ON", "none", None),
+                ("e", "7", "none", Some("total_increasing")),
+                ("f", "0.3", "none", Some("measurement")),
             ],
             summary
         );
@@ -897,6 +981,96 @@ mod tests {
         let mut sensor = sensor(code, Duration::from_secs(5));
         for runs in 1..=5 {
             assert_eq!(Outcome::Updated, run(&mut sensor).await, "run {runs}");
+        }
+    }
+
+    fn configured(code: &str, config: &str) -> Sensor {
+        let config: SensorConfig = toml::from_str(config).unwrap();
+        Sensor::new(
+            "test".into(),
+            code.into(),
+            &config,
+            &Template::default(),
+            UPDATE_PERIOD,
+            Duration::from_secs(5),
+        )
+        .unwrap()
+    }
+
+    fn ids(sensor: &Sensor) -> Vec<&str> {
+        sensor.readings().iter().map(|r| r.id.as_str()).collect()
+    }
+
+    #[test]
+    fn glob_patterns() {
+        for (pattern, text) in [
+            ("cpu", "cpu"),
+            ("cpu_*", "cpu_user"),
+            ("*_user", "cpu_user"),
+            ("*core*", "cpu_core0_user"),
+            ("cpu_*_user", "cpu_core0_user"),
+            ("*", ""),
+            ("a*a", "aa"),
+        ] {
+            assert!(glob(pattern, text), "{pattern} {text}");
+        }
+        for (pattern, text) in [
+            ("cpu", "cpu_user"),
+            ("cpu_*", "cpu"),
+            ("*_user", "cpu_system"),
+            ("a*a", "a"),
+            ("cpu_*_user", "cpu_user"),
+        ] {
+            assert!(!glob(pattern, text), "{pattern} {text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn include_and_exclude() {
+        let code = r#"
+            for _, id in ipairs({ "cpu_user", "cpu_system", "cpu_core0_user", "cpu_cores" }) do
+                lunasense.add{ id = id, value = 1 }
+            end
+        "#;
+
+        let mut sensor = configured(code, "exclude = ['cpu_core*']");
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        assert_eq!(vec!["cpu_user", "cpu_system"], ids(&sensor));
+
+        let mut sensor = configured(
+            code,
+            "include = ['*_user', 'cpu_cores']\nexclude = ['*core0*']",
+        );
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        assert_eq!(vec!["cpu_user", "cpu_cores"], ids(&sensor));
+    }
+
+    #[tokio::test]
+    async fn settings() {
+        let code = r#"
+            local devices = lunasense.setting("devices", { "eth0" })
+            local limit = lunasense.setting("limit", 2)
+            local verbose = lunasense.setting("verbose", false)
+            for i, device in ipairs(devices) do
+                if i <= limit then lunasense.add{ id = device, value = verbose } end
+            end
+        "#;
+
+        // The defaults.
+        let mut sensor = configured(code, "");
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        assert_eq!(vec!["eth0"], ids(&sensor));
+        assert_eq!("OFF", sensor.readings()[0].value);
+
+        let mut sensor = configured(code, "devices = ['a', 'b', 'c']\nlimit = 2\nverbose = true");
+        assert_eq!(Outcome::Updated, run(&mut sensor).await);
+        assert_eq!(vec!["a", "b"], ids(&sensor));
+        assert_eq!("ON", sensor.readings()[0].value);
+
+        // A wrong type, an unknown setting (a typo).
+        for config in ["limit = 'two'", "devices = 'eth0'", "devcies = ['eth1']"] {
+            let mut sensor = configured(code, config);
+            assert_eq!(Outcome::Failed, run(&mut sensor).await, "{config}");
         }
     }
 }

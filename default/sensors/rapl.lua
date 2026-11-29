@@ -2,7 +2,7 @@
 -- Source: /sys/class/powercap/intel-rapl*:*/{name,energy_uj}
 
 -- Settings
-local powercap_dir = "/sys/class/powercap"
+local powercap_dir = lunasense.setting("powercap_dir", "/sys/class/powercap")
 
 -- energy_uj is readable only by root on recent kernels (CVE-2020-8694): no values then.
 -- A counter wrapping at max_energy_range_uj gives no value for one run.

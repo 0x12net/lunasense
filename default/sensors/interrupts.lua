@@ -1,12 +1,12 @@
 -- interrupts: hardware interrupts per second per IRQ, summed over the CPUs, MSI queues summed per device
 -- Source: /proc/interrupts
 -- Settings
-local interrupts_path = "/proc/interrupts"
+local interrupts_path = lunasense.setting("interrupts_path", "/proc/interrupts")
 -- Sum the MSI vectors of a device (nvme0q1, eth0-TxRx-3, virtio0-input.0...) into one value
 -- (node_exporter publishes every vector on every CPU)
-local group_msi_queues = true
+local group_msi_queues = lunasense.setting("group_msi_queues", true)
 -- Safety limit on the number of values (machines with many devices)
-local max_values = 300
+local max_values = lunasense.setting("max_values", 300)
 
 -- Device of an MSI queue vector: "nvme0q3" -> "nvme0", "i40e-eth0-TxRx-3" -> "i40e-eth0",
 -- "mlx5_comp7@pci:0000:3b:00.0" -> "mlx5", "iwlwifi:queue_1" -> "iwlwifi"

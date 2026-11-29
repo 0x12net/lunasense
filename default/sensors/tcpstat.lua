@@ -1,7 +1,7 @@
 -- tcpstat: number of TCP connections per state (IPv4 and IPv6) and bytes waiting in their queues
 -- Source: /proc/net/tcp, /proc/net/tcp6
 -- Settings
-local tcp_paths = { "/proc/net/tcp", "/proc/net/tcp6" }
+local tcp_paths = lunasense.setting("tcp_paths", { "/proc/net/tcp", "/proc/net/tcp6" })
 
 -- Kernel state numbers (include/net/tcp_states.h)
 local states = {

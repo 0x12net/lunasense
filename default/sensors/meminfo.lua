@@ -1,7 +1,7 @@
 -- meminfo: every field of the kernel memory statistics in bytes, and the memory used in %
 -- Source: /proc/meminfo
 -- Settings
-local meminfo_path = "/proc/meminfo"
+local meminfo_path = lunasense.setting("meminfo_path", "/proc/meminfo")
 
 local fields = {}
 for line in lunasense.lines(meminfo_path) do

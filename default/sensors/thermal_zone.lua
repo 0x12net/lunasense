@@ -2,11 +2,11 @@
 -- Source: /sys/class/thermal/thermal_zone*/{type,temp}, /sys/class/thermal/cooling_device*/{type,cur_state,max_state}
 
 -- Settings
-local thermal_dir = "/sys/class/thermal"
+local thermal_dir = lunasense.setting("thermal_dir", "/sys/class/thermal")
 -- Cooling devices with max_state 0 cannot throttle (the "Processor" devices of many
 -- machines, one per CPU): their state is always 0. node_exporter publishes them too.
-local skip_unused_cooling = true
-local max_values = 1000
+local skip_unused_cooling = lunasense.setting("skip_unused_cooling", true)
+local max_values = lunasense.setting("max_values", 1000)
 
 local function add(entry)
 	if #sensor.values < max_values then

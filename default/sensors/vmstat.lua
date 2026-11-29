@@ -1,10 +1,18 @@
 -- vmstat: virtual memory event rates (page faults, paging, swapping, OOM kills)
 -- Source: /proc/vmstat
 -- Settings
-local vmstat_path = "/proc/vmstat"
--- node_exporter default --collector.vmstat.fields: ^(oom_kill|pgpg|pswp|pg.*fault).*
+local vmstat_path = lunasense.setting("vmstat_path", "/proc/vmstat")
+-- Lua patterns of the fields, node_exporter default --collector.vmstat.fields:
+-- ^(oom_kill|pgpg|pswp|pg.*fault).*
+local fields = lunasense.setting("fields", { "^oom_kill", "^pgpg", "^pswp", "^pg.*fault" })
+
 local function selected(field)
-	return field:find("^oom_kill") or field:find("^pgpg") or field:find("^pswp") or field:find("^pg.*fault")
+	for _, pattern in ipairs(fields) do
+		if field:find(pattern) then
+			return true
+		end
+	end
+	return false
 end
 
 for line in lunasense.lines(vmstat_path) do

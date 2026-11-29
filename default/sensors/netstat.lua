@@ -1,9 +1,9 @@
 -- netstat: IP, ICMP, TCP and UDP protocol counters per second (node_exporter default field selection)
 -- Source: /proc/net/netstat, /proc/net/snmp, /proc/net/snmp6
 -- Settings
-local netstat_path = "/proc/net/netstat"
-local snmp_path = "/proc/net/snmp"
-local snmp6_path = "/proc/net/snmp6"
+local netstat_path = lunasense.setting("netstat_path", "/proc/net/netstat")
+local snmp_path = lunasense.setting("snmp_path", "/proc/net/snmp")
+local snmp6_path = lunasense.setting("snmp6_path", "/proc/net/snmp6")
 
 -- node_exporter default --collector.netstat.fields:
 -- ^(.*_(InErrors|InErrs)|Ip_Forwarding|Ip(6|Ext)_(InOctets|OutOctets)|Icmp6?_(InMsgs|OutMsgs)|

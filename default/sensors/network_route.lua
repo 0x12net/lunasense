@@ -1,8 +1,8 @@
 -- network_route: number of IPv4 and IPv6 unicast routes, interface and gateway of the default routes
 -- Source: /proc/net/route (main table), /proc/net/ipv6_route
 -- Settings
-local route_path = "/proc/net/route"
-local ipv6_route_path = "/proc/net/ipv6_route"
+local route_path = lunasense.setting("route_path", "/proc/net/route")
+local ipv6_route_path = lunasense.setting("ipv6_route_path", "/proc/net/ipv6_route")
 
 local RTF_REJECT = 0x0200
 local RTF_ANYCAST = 0x00100000

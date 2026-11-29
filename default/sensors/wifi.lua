@@ -1,13 +1,13 @@
 -- wifi: wireless link quality, signal, connection, frequency, bitrates and station traffic of the WiFi interfaces
 -- Source: /sys/class/net/<interface>/uevent, /proc/net/wireless, iw dev <interface> link, iw dev <interface> station dump
 -- Settings
-local net_dir = "/sys/class/net"
-local wireless_path = "/proc/net/wireless"
+local net_dir = lunasense.setting("net_dir", "/sys/class/net")
+local wireless_path = lunasense.setting("wireless_path", "/proc/net/wireless")
 -- Commands, %s is the interface; without iw only the /proc/net/wireless values are published
-local link_command = "iw dev %s link"
-local station_command = "iw dev %s station dump"
+local link_command = lunasense.setting("link_command", "iw dev %s link")
+local station_command = lunasense.setting("station_command", "iw dev %s station dump")
 -- Interfaces to ignore (Lua patterns)
-local device_exclude = {}
+local device_exclude = lunasense.setting("device_exclude", {})
 
 local function excluded(name)
 	for _, pattern in ipairs(device_exclude) do

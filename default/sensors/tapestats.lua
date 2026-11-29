@@ -1,9 +1,9 @@
 -- tapestats: read and write throughput, operations per second, busy time and outstanding I/O per SCSI tape drive
 -- Source: /sys/class/scsi_tape/st*/stats/*
 -- Settings
-local scsi_tape_path = "/sys/class/scsi_tape"
+local scsi_tape_path = lunasense.setting("scsi_tape_path", "/sys/class/scsi_tape")
 -- Lua pattern of devices to ignore (node_exporter default "^$": none)
-local ignored_devices = nil
+local ignored_devices = lunasense.setting("ignored_devices", nil)
 
 for _, tape in ipairs(lunasense.list(scsi_tape_path)) do
 	-- st0 only: nst0, st0a, st0l, st0m are other views of the same drive

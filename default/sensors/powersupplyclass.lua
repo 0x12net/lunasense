@@ -2,9 +2,9 @@
 -- Source: /sys/class/power_supply/*/uevent
 
 -- Settings
-local power_supply_dir = "/sys/class/power_supply"
+local power_supply_dir = lunasense.setting("power_supply_dir", "/sys/class/power_supply")
 -- Lua pattern of the supplies to ignore (node_exporter: --collector.powersupply.ignored-supplies, "^$")
-local ignored_supplies = "^$"
+local ignored_supplies = lunasense.setting("ignored_supplies", "^$")
 
 -- Numeric properties: uevent field, id, name, unit, device class, scale from the sysfs unit (µV, µA, µW, µWh, µAh).
 local numbers = {

@@ -1,9 +1,9 @@
 -- dmmultipath: state, size and number of active and failed paths per device-mapper multipath device
 -- Source: /sys/block/dm-*/{dm/uuid,dm/name,dm/suspended,size,slaves/*}, /sys/block/<path>/device/state
 -- Settings
-local sys_block_path = "/sys/block"
+local sys_block_path = lunasense.setting("sys_block_path", "/sys/block")
 -- At most this many multipath maps (5 values each), for hosts with hundreds of SAN LUNs
-local max_maps = 100
+local max_maps = lunasense.setting("max_maps", 100)
 
 local maps = 0
 for _, dm in ipairs(lunasense.list(sys_block_path)) do

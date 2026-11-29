@@ -1,13 +1,13 @@
 -- mountstats: per NFS mount point: throughput, operations per second, READ and WRITE rates and round trip times, timeouts
 -- Source: /proc/self/mountstats
 -- Settings
-local mountstats_path = "/proc/self/mountstats"
+local mountstats_path = lunasense.setting("mountstats_path", "/proc/self/mountstats")
 -- Filesystem types with statistics
-local fs_types = { nfs = true, nfs4 = true }
+local fs_types = lunasense.setting("fs_types", { nfs = true, nfs4 = true })
 -- Lua patterns of mount points to ignore: Kubernetes volumes (node_exporter has no such default)
-local mount_exclude = { "^/var/lib/kubelet/" }
+local mount_exclude = lunasense.setting("mount_exclude", { "^/var/lib/kubelet/" })
 -- At most this many mounts (8 values each), e.g. with automounted home directories
-local max_mounts = 50
+local max_mounts = lunasense.setting("max_mounts", 50)
 
 -- Mount points escape spaces, tabs, newlines and backslashes as \ooo
 local function unescape(text)

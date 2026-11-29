@@ -1,7 +1,7 @@
 -- drbd: connection state, roles, disk states, network and disk throughput, pending requests and out of sync data per DRBD device
 -- Source: /proc/drbd (DRBD 8.x format)
 -- Settings
-local drbd_path = "/proc/drbd"
+local drbd_path = lunasense.setting("drbd_path", "/proc/drbd")
 
 local device
 local function key(...)

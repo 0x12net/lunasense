@@ -1,7 +1,7 @@
 -- schedstat: scheduler time running and waiting for a CPU in %, and timeslices per second, over all CPUs
 -- Source: /proc/schedstat
 -- Settings
-local schedstat_path = "/proc/schedstat"
+local schedstat_path = lunasense.setting("schedstat_path", "/proc/schedstat")
 
 -- "cpuN" lines: fields 7 to 9 are the time running and waiting on the run queue (ns) and the timeslices.
 -- Summed over the CPUs: node_exporter publishes them per CPU, the cpu script already gives the per core load.

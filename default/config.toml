@@ -3,6 +3,9 @@
 # Every option can be overridden by an environment variable:
 # LUNASENSE_ followed by the option name in upper case, '-' replaced by '_'.
 # Example: LUNASENSE_MQTT_BROKER=192.168.1.10 LUNASENSE_SENSORS=cpu,meminfo
+# The parameters of a sensor: LUNASENSE_SENSOR_<SENSOR>__<PARAMETER>, with
+# two '_' before the parameter and a TOML value (a string otherwise).
+# Example: LUNASENSE_SENSOR_CPU__EXCLUDE='["cpu_core*"]'
 
 # MQTT broker address (required).
 mqtt-broker = "localhost"
@@ -35,27 +38,6 @@ mqtt-broker = "localhost"
 #mqtt-client-cert = "client.pem"
 #mqtt-client-key = "client.key"
 
-# Enabled sensors: the names of the Lua scripts in sensors-path. They port
-# the collectors of Prometheus node_exporter, the README lists all of them.
-# Default: []
-sensors = [
-	"cpu",              # CPU usage per mode and per core
-	"cpufreq",          # CPU frequency
-	"loadavg",          # load average
-	"meminfo",          # memory
-	"swap",             # swap devices
-	"pressure",         # CPU, IO and memory pressure stall
-	"filesystem",       # space used per mount point
-	"diskstats",        # disk throughput and busy time
-	"netdev",           # network throughput per interface
-	"hwmon",            # temperatures, fans, voltages
-	"thermal_zone",     # thermal zones
-	"powersupplyclass", # batteries and AC adapters
-	"systemd",          # units states, failed units
-	"uname",            # kernel
-	"os",               # distribution
-]
-
 # Directory of the sensor Lua scripts.
 # A relative path starts from the directory of this file.
 # Default: "sensors"
@@ -66,22 +48,154 @@ sensors = [
 # Default: 10
 #update-period = 10
 
-# Register the machine and its sensors on Home Assistant (MQTT discovery).
-# Default: false
-#homeassistant = false
+# Topic of each value. Placeholders:
+#   {host}    the hostname (short, before the first '.')
+#   {sensor}  the sensor name
+#   {class}   the device class of the value, "none" if it has none
+#   {id}      the id of the value (required)
+# The ON/OFF state of the machine is published on this topic with
+# {sensor} = "lunasense", {class} = "connectivity" and {id} = "state".
+# Default: "lunasense/{host}/{id}"
+#topic = "lunasense/{host}/{id}"
 
-# Home Assistant discovery prefix, must match the one of its MQTT integration.
-# Default: "homeassistant"
-#homeassistant-prefix = "homeassistant"
-
-# Prefix of the published topics.
-# Default: "lunasense"
-#prefix = "lunasense"
-
-# Identifier of this machine, used in topics.
-# Default: the hostname
-#client-id = "my-pc"
+# Register the machine and its sensors on Home Assistant (MQTT discovery):
+# the topic of the discovery messages. Not set: no discovery.
+# The first level is the discovery prefix of the Home Assistant MQTT
+# integration, "homeassistant" by default. Placeholders: those of topic, and
+#   {component}  "sensor", or "binary_sensor" for the state (required)
+#homeassistant = "homeassistant/{component}/{host}_{id}/config"
 
 # Log verbosity: 0 error, 1 warn, 2 info, 3 debug, 4 trace.
 # Default: 2
 #log-verbosity = 2
+
+# Enabled sensors: one table per sensor, named after its Lua script in
+# sensors-path. They port the collectors of Prometheus node_exporter, the
+# README lists all of them. A sensor without a table is disabled.
+#
+# Parameters of a sensor, all optional:
+#   include   patterns of the ids to publish, all by default; '*' matches
+#             any text: include = ["cpu_user", "cpu_system"]
+#   exclude   patterns of the ids not to publish: exclude = ["cpu_core*"]
+#   other     settings of the script: the "-- Settings" section at the top
+#             of each script lists them with their defaults
+#
+# The selection below is for a virtual server in a datacenter: the values
+# that show a lack of resources, a noisy neighbour or a failing service.
+# Hardware sensors (hwmon, thermal_zone, powersupplyclass, cpufreq, ...) are
+# absent or constant on a virtual machine, enable them on physical machines.
+
+# CPU time in %. steal: time taken by the other guests of the host, the main
+# value of a virtual server; iowait: slow storage of the provider. The number
+# of cores tells whether a load average is high.
+[sensors.cpu]
+include = ["cpu_usage", "cpu_user", "cpu_system", "cpu_iowait", "cpu_steal", "cpu_cores"]
+
+# Load average over 1, 5 and 15 minutes.
+[sensors.loadavg]
+
+# Boot time: shows the reboots (kernel crash, restart by the provider,
+# update). Processes blocked waiting for the disk: a stalled storage.
+[sensors.stat]
+include = ["stat_boot_time", "stat_procs_blocked"]
+
+# Tasks the kernel found hung: the same storage stalls, worse.
+[sensors.kernel_hung]
+
+# Pressure stall (PSI): the best sign of a lacking resource, more telling
+# than the usage on a small server.
+[sensors.pressure]
+include = [
+	"pressure_cpu_waiting",
+	"pressure_io_waiting",
+	"pressure_io_stalled",
+	"pressure_memory_waiting",
+	"pressure_memory_stalled",
+]
+
+# Memory used in % and available memory, of the 60 fields of the kernel.
+[sensors.meminfo]
+include = ["meminfo_used", "meminfo_memavailable"]
+
+# Swap used, per swap device.
+[sensors.swap]
+include = ["swap_*_used", "swap_*_used_percent"]
+
+# Processes killed for lack of memory, swapping, major page faults.
+[sensors.vmstat]
+include = ["vmstat_oom_kill", "vmstat_pswpin", "vmstat_pswpout", "vmstat_pgmajfault"]
+
+# Per mount point: space used in % and available, inodes used in % (small
+# disks run out of inodes first), read-only state (set on storage errors).
+[sensors.filesystem]
+include = ["filesystem_*_used", "filesystem_*_avail", "filesystem_*_iused", "filesystem_*_readonly"]
+
+# Per disk: read and write in B/s and operations/s, average latency of a
+# read and of a write in ms (the quality of the storage of the provider),
+# busy time in %, bytes read and written since the boot. Providers limit the
+# IOPS. The totals give daily or monthly volumes in Home Assistant (Utility
+# Meter helper).
+[sensors.diskstats]
+exclude = ["diskstats_sr*"]  # CD-ROM drives of the virtual machine
+
+# Per interface: received and sent bytes and packets/s, errors, drops, bytes
+# received and sent since the boot: the traffic (often billed, the totals
+# give the monthly volume with the Utility Meter helper of Home Assistant),
+# signs of a DDoS. Loopback and bridges are left out.
+[sensors.netdev]
+exclude = ["netdev_lo_*", "netdev_docker*", "netdev_br-*", "netdev_virbr*"]
+
+# TCP connections.
+[sensors.tcpstat]
+include = ["tcpstat_established", "tcpstat_time_wait"]
+
+# Network quality: retransmissions, incoming connections, connections a
+# service does not accept in time, UDP losses (DNS, WireGuard).
+[sensors.netstat]
+include = [
+	"netstat_tcp_retranssegs",
+	"netstat_tcp_passiveopens",
+	"netstat_tcpext_listendrops",
+	"netstat_tcpext_listenoverflows",
+	"netstat_udp_rcvbuferrors",
+]
+
+# Connection tracking table used in %: when full, new connections are
+# silently dropped (Docker, NAT). The drops and failed inserts per second
+# are the connections actually lost.
+[sensors.conntrack]
+include = ["conntrack_usage", "conntrack_drop", "conntrack_early_drop", "conntrack_insert_failed"]
+
+# Failed units, state of the system (running, degraded).
+[sensors.systemd]
+include = ["systemd_units_failed", "systemd_system_state"]
+
+# The same for OpenRC (Alpine, Gentoo, Artix), instead of systemd.
+#[sensors.openrc]
+#include = ["openrc_services_crashed", "openrc_services_failed", "openrc_system_state"]
+
+# Clock synchronized and its offset (the offset needs chrony): a wrong clock
+# breaks TLS, one-time passwords and logs.
+[sensors.timex]
+include = ["timex_sync_status", "timex_offset"]
+
+# Optional:
+#
+# CPU usage per core: remove the include of [sensors.cpu] above, or add
+# "cpu_core*_usage" to it.
+#
+# Processes, threads, zombies.
+#[sensors.processes]
+#include = ["processes_pids", "processes_threads", "processes_state_zombie"]
+#
+# Allocated file descriptors: a leak of descriptors.
+#[sensors.filefd]
+#include = ["filefd_allocated"]
+#
+# Orphaned TCP sockets.
+#[sensors.sockstat]
+#include = ["sockstat_tcp_orphan"]
+#
+# State of the network links. Of little use on a virtual server: without its
+# link it cannot send anything.
+#[sensors.netclass]

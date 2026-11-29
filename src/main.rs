@@ -8,6 +8,7 @@ mod mqtt;
 mod mqtt_packet;
 mod permissions;
 mod sensor;
+mod template;
 mod tls;
 
 use std::process::ExitCode;
@@ -56,7 +57,10 @@ async fn main() -> ExitCode {
 
     logger::init(config.log_verbosity);
 
-    permissions::check_configuration(&config);
+    if let Err(error) = permissions::check_configuration(&config) {
+        log::error!("{error}");
+        return ExitCode::FAILURE;
+    }
 
     let result = match Daemon::new(config) {
         Ok(mut daemon) => daemon.run().await,
@@ -82,6 +86,16 @@ async fn try_scripts(paths: &[String]) -> ExitCode {
     logger::init(1);
 
     let timeout = Duration::from_secs(5);
+    // The topics are not printed.
+    let topic = template::Template::default();
+    // The parameters of LUNASENSE_SENSOR_<SENSOR>__<PARAMETER>.
+    let parameters = match configuration::sensors_from_env(std::env::vars()) {
+        Ok(parameters) => parameters,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let mut sensors = Vec::new();
     for path in paths {
         let name = std::path::Path::new(path)
@@ -95,14 +109,8 @@ async fn try_scripts(paths: &[String]) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        match sensor::Sensor::new(
-            name,
-            code,
-            "lunasense",
-            "try",
-            Duration::from_secs(1),
-            timeout,
-        ) {
+        let config = parameters.get(&name).cloned().unwrap_or_default();
+        match sensor::Sensor::new(name, code, &config, &topic, Duration::from_secs(1), timeout) {
             Ok(sensor) => sensors.push(sensor),
             Err(error) => {
                 eprintln!("{error}");

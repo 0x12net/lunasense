@@ -2,7 +2,7 @@
 -- Source: the C library clock (os.time, os.date), /sys/devices/system/clocksource/clocksource*/
 
 -- Settings
-local clocksource_dir = "/sys/devices/system/clocksource"
+local clocksource_dir = lunasense.setting("clocksource_dir", "/sys/devices/system/clocksource")
 
 local now = os.time()
 lunasense.add{ id = "time_now", name = "System time", value = os.date("!%Y-%m-%dT%H:%M:%S+00:00", now), class = "timestamp" }

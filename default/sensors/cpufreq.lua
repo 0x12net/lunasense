@@ -1,9 +1,9 @@
 -- cpufreq: current CPU frequency per core (minimum, average, maximum on many CPUs), frequency limits and governor
 -- Source: /sys/devices/system/cpu/cpu*/cpufreq
 -- Settings
-local cpu_dir = "/sys/devices/system/cpu"
+local cpu_dir = lunasense.setting("cpu_dir", "/sys/devices/system/cpu")
 -- Above this number of CPUs: minimum, average and maximum frequency instead of one value per core
-local max_cores = 64
+local max_cores = lunasense.setting("max_cores", 64)
 
 -- Frequency in MHz from a file in kHz, nil if absent.
 local function mhz(path)

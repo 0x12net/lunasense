@@ -1,6 +1,34 @@
 -- Helpers given to every sensor script as the `lunasense` table.
 -- lunasense.list(path) and lunasense.time() are implemented by the daemon.
 
+-- Settings of the script in the configuration (the keys of [sensors.<name>]
+-- other than include and exclude), and the names asked by the script.
+local settings, asked = ..., {}
+
+local type_names = { table = "list or table", boolean = "boolean (true or false)" }
+
+-- The setting `name` of the configuration, `default` if it is not set. A
+-- value of another type than `default` is an error.
+-- local device_exclude = lunasense.setting("device_exclude", { "^veth" })
+function lunasense.setting(name, default)
+	asked[name] = true
+	local value = settings[name]
+	if value == nil then
+		return default
+	end
+	if default ~= nil and type(value) ~= type(default) then
+		error(
+			("setting %s: a %s is expected, not a %s"):format(
+				name,
+				type_names[type(default)] or type(default),
+				type_names[type(value)] or type(value)
+			),
+			2
+		)
+	end
+	return value
+end
+
 -- Content of a file without its trailing newlines, nil if it cannot be read.
 function lunasense.read(path)
 	local file = io.open(path, "r")
@@ -155,11 +183,35 @@ function lunasense.add(entry)
 end
 
 -- Called by the daemon after each run of the script, not given to it.
-return function()
+-- Returns an error for the settings of the configuration the script does
+-- not know, after a successful run.
+return function(ok)
 	run = run + 1
 	for key, entry in pairs(previous) do
 		if run - entry.run > KEEP_RUNS then
 			previous[key] = nil
 		end
 	end
+
+	if not ok then
+		return nil
+	end
+	local unknown, known = {}, {}
+	for name in pairs(settings) do
+		if not asked[name] then
+			unknown[#unknown + 1] = name
+		end
+	end
+	if #unknown == 0 then
+		return nil
+	end
+	for name in pairs(asked) do
+		known[#known + 1] = name
+	end
+	table.sort(unknown)
+	table.sort(known)
+	return ("unknown setting %s in the configuration, the settings of this sensor are: %s"):format(
+		table.concat(unknown, ", "),
+		#known > 0 and table.concat(known, ", ") or "none"
+	)
 end

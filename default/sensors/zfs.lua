@@ -1,11 +1,11 @@
 -- zfs: ARC size and hit rates, pool states, pool and dataset throughput
 -- Source: /proc/spl/kstat/zfs/{arcstats,<pool>/state,<pool>/io,<pool>/objset-*}
 -- Settings
-local kstat_path = "/proc/spl/kstat/zfs"
+local kstat_path = lunasense.setting("kstat_path", "/proc/spl/kstat/zfs")
 -- Per dataset read/write rates (2 values per dataset)
-local datasets = true
+local datasets = lunasense.setting("datasets", true)
 -- At most this many datasets (2 values each): Docker or LXD on ZFS create one dataset per layer or container
-local max_datasets = 100
+local max_datasets = lunasense.setting("max_datasets", 100)
 
 -- kstat "name type data" tables, after two header lines
 local function kstat(path)

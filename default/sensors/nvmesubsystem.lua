@@ -1,7 +1,7 @@
 -- nvmesubsystem: NVMe-oF / multipath subsystems: I/O policy, number of controller paths and live paths, state per path
 -- Source: /sys/class/nvme-subsystem/<subsystem>/{model,iopolicy,nvme*/state}
 -- Settings
-local subsystem_path = "/sys/class/nvme-subsystem"
+local subsystem_path = lunasense.setting("subsystem_path", "/sys/class/nvme-subsystem")
 
 -- Kernel controller states, others are "unknown" (like node_exporter)
 local known_states = {

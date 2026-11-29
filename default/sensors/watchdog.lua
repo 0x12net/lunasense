@@ -2,7 +2,7 @@
 -- Source: /sys/class/watchdog/watchdog*/{identity,state,timeout,pretimeout,timeleft,bootstatus,nowayout}
 
 -- Settings
-local watchdog_dir = "/sys/class/watchdog"
+local watchdog_dir = lunasense.setting("watchdog_dir", "/sys/class/watchdog")
 
 for _, watchdog in ipairs(lunasense.list(watchdog_dir)) do
 	if watchdog:match("^watchdog%d+$") then

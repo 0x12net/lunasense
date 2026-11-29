@@ -2,10 +2,10 @@
 -- Source: `chronyc tracking` (chrony), else `timedatectl show-timesync --all` (systemd-timesyncd)
 
 -- Settings
-local chronyc = "chronyc"
-local timedatectl = "timedatectl"
+local chronyc = lunasense.setting("chronyc", "chronyc")
+local timedatectl = lunasense.setting("timedatectl", "timedatectl")
 -- node_exporter --collector.ntp.max-distance: maximum root distance of a sane server.
-local max_distance = 3.46608
+local max_distance = lunasense.setting("max_distance", 3.46608)
 
 -- node_exporter sends its own NTP query to a server (127.0.0.1 by default); Lua has no UDP
 -- socket: the values are those of the local NTP daemon about its current server instead.

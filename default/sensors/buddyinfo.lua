@@ -1,7 +1,7 @@
 -- buddyinfo: free memory blocks per NUMA node, zone and block size (order)
 -- Source: /proc/buddyinfo
 -- Settings
-local buddyinfo_path = "/proc/buddyinfo"
+local buddyinfo_path = lunasense.setting("buddyinfo_path", "/proc/buddyinfo")
 
 -- "Node 0, zone   Normal   3847   1530 ...": free blocks of 2^order pages, order 0 first
 for line in lunasense.lines(buddyinfo_path) do

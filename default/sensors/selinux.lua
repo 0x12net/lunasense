@@ -2,8 +2,8 @@
 -- Source: /sys/fs/selinux/enforce, /etc/selinux/config
 
 -- Settings
-local selinuxfs_dir = "/sys/fs/selinux"
-local config_file = "/etc/selinux/config"
+local selinuxfs_dir = lunasense.setting("selinuxfs_dir", "/sys/fs/selinux")
+local config_file = lunasense.setting("config_file", "/etc/selinux/config")
 
 sensor.period = 60
 

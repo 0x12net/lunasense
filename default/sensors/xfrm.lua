@@ -1,7 +1,7 @@
 -- xfrm: IPsec (XFRM) error counters per second
 -- Source: /proc/net/xfrm_stat
 -- Settings
-local xfrm_path = "/proc/net/xfrm_stat"
+local xfrm_path = lunasense.setting("xfrm_path", "/proc/net/xfrm_stat")
 
 for line in lunasense.lines(xfrm_path) do
 	local field, value = line:match("^Xfrm(%w+)%s+(%d+)%s*$")

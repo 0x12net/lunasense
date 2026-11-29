@@ -1,8 +1,8 @@
 -- pressure: pressure stall information, share of time tasks are stalled on CPU, IO, memory and IRQ in %
 -- Source: /proc/pressure/{cpu,io,memory,irq}
 -- Settings
-local pressure_dir = "/proc/pressure"
-local resources = { "cpu", "io", "memory", "irq" }
+local pressure_dir = lunasense.setting("pressure_dir", "/proc/pressure")
+local resources = lunasense.setting("resources", { "cpu", "io", "memory", "irq" })
 
 -- "some": at least one task stalled ("waiting" in node_exporter), "full": all non idle tasks stalled ("stalled").
 local kinds = { some = "waiting", full = "stalled" }

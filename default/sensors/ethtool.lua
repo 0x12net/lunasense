@@ -1,21 +1,21 @@
 -- ethtool: error, drop and miss counters per second of the network interface drivers (ethtool -S)
 -- Source: /sys/class/net/<interface>/device, ethtool -S <interface>
 -- Settings
-local net_dir = "/sys/class/net"
+local net_dir = lunasense.setting("net_dir", "/sys/class/net")
 -- Command printing the driver statistics, %s is the interface
-local ethtool_command = "ethtool -S %s"
+local ethtool_command = lunasense.setting("ethtool_command", "ethtool -S %s")
 -- Interfaces to ignore (Lua patterns). node_exporter has no device filter by default; container veth
 -- interfaces are excluded here.
-local device_exclude = { "^veth" }
+local device_exclude = lunasense.setting("device_exclude", { "^veth" })
 -- node_exporter includes every statistic (".*"), hundreds on some drivers: keep the statistics whose
 -- name contains one of these Lua patterns (traffic itself is in netdev)...
-local stat_include = { "err", "drop", "discard", "miss", "timeout", "collision", "crc", "abort", "underrun", "overrun" }
+local stat_include = lunasense.setting("stat_include", { "err", "drop", "discard", "miss", "timeout", "collision", "crc", "abort", "underrun", "overrun" })
 -- ...and none of these (per queue or per CPU statistics, e.g. "tx_queue_0_drops", "rx3_dropped")
-local stat_exclude = { "%d" }
+local stat_exclude = lunasense.setting("stat_exclude", { "%d" })
 -- At most this many statistics per interface
-local max_stats = 40
+local max_stats = lunasense.setting("max_stats", 40)
 -- At most this many values for the whole script (many VFs or representors on a host)
-local max_values = 400
+local max_values = lunasense.setting("max_values", 400)
 
 local function matches(name, patterns)
 	for _, pattern in ipairs(patterns) do

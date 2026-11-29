@@ -1,9 +1,9 @@
 -- nfsd: NFS server throughput, threads, RPC and reply cache rates, rates of the main operations, all NFS versions summed
 -- Source: /proc/net/rpc/nfsd
 -- Settings
-local nfsd_path = "/proc/net/rpc/nfsd"
+local nfsd_path = lunasense.setting("nfsd_path", "/proc/net/rpc/nfsd")
 -- Main operations: position (from 0) in the proc2 / proc3 lines, NFSv4 operation number in proc4ops
-local operations = {
+local operations = lunasense.setting("operations", {
 	{ "read", "reads", proc2 = 6, proc3 = 6, proc4ops = 25 },
 	{ "write", "writes", proc2 = 8, proc3 = 7, proc4ops = 38 },
 	{ "commit", "commits", proc3 = 21, proc4ops = 5 },
@@ -16,7 +16,7 @@ local operations = {
 	{ "remove", "removes", proc2 = 10, proc3 = 12, proc4ops = 28 },
 	{ "rename", "renames", proc2 = 11, proc3 = 14, proc4ops = 29 },
 	{ "readdir", "directory reads", proc2 = 16, proc3 = 16, proc4ops = 26 },
-}
+})
 
 local lines = {}
 for line in lunasense.lines(nfsd_path) do

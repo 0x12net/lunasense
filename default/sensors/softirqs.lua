@@ -1,7 +1,7 @@
 -- softirqs: software interrupts per second per type, summed over the CPUs
 -- Source: /proc/softirqs
 -- Settings
-local softirqs_path = "/proc/softirqs"
+local softirqs_path = lunasense.setting("softirqs_path", "/proc/softirqs")
 
 local header = true
 for line in lunasense.lines(softirqs_path) do

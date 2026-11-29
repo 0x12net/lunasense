@@ -1,7 +1,7 @@
 -- bcache: cache set usage, hit and miss rates, bypassed and dirty data, writeback rate, cache device writes and errors
 -- Source: /sys/fs/bcache/<uuid>/{*,stats_total,bdev*,cache*}
 -- Settings
-local bcache_path = "/sys/fs/bcache"
+local bcache_path = lunasense.setting("bcache_path", "/sys/fs/bcache")
 
 -- bcache sizes are "human readable": "20.4G", "1.1M/sec", "512" (powers of 1024)
 local multipliers = { k = 1024, M = 1024 ^ 2, G = 1024 ^ 3, T = 1024 ^ 4, P = 1024 ^ 5, E = 1024 ^ 6 }

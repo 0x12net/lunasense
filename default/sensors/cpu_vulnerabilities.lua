@@ -1,7 +1,7 @@
 -- cpu_vulnerabilities: state of the mitigation of each known CPU vulnerability
 -- Source: /sys/devices/system/cpu/vulnerabilities/*
 -- Settings
-local vulnerabilities_dir = "/sys/devices/system/cpu/vulnerabilities"
+local vulnerabilities_dir = lunasense.setting("vulnerabilities_dir", "/sys/devices/system/cpu/vulnerabilities")
 
 sensor.period = 3600
 

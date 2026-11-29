@@ -2,7 +2,7 @@
 -- Source: /proc/cgroups
 
 -- Settings
-local cgroups_file = "/proc/cgroups"
+local cgroups_file = lunasense.setting("cgroups_file", "/proc/cgroups")
 
 -- #subsys_name	hierarchy	num_cgroups	enabled
 for line in lunasense.lines(cgroups_file) do

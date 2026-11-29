@@ -1,13 +1,13 @@
 -- slabinfo: objects and object size of the largest kernel slab caches (readable by root only)
 -- Source: /proc/slabinfo
 -- Settings
-local slabinfo_path = "/proc/slabinfo"
+local slabinfo_path = lunasense.setting("slabinfo_path", "/proc/slabinfo")
 -- node_exporter --collector.slabinfo.slabs-include / slabs-exclude defaults: every slab.
 -- Lua patterns matched against the slab name; an empty exclude list excludes nothing.
-local include = { ".*" }
-local exclude = {}
+local include = lunasense.setting("slab_include", { ".*" })
+local exclude = lunasense.setting("slab_exclude", {})
 -- Only the largest caches (objects x object size), 3 values each, to stay far from 1000 values
-local max_slabs = 100
+local max_slabs = lunasense.setting("max_slabs", 100)
 
 local function matches(name, patterns)
 	for _, pattern in ipairs(patterns) do

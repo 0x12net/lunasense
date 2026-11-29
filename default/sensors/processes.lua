@@ -1,11 +1,11 @@
 -- processes: number of processes and threads, per state, and their limits
 -- Source: /proc/<pid>/stat, /proc/<pid>/task/<tid>/stat, /proc/sys/kernel/{pid_max,threads-max}
 -- Settings
-local proc_dir = "/proc"
+local proc_dir = lunasense.setting("proc_dir", "/proc")
 -- Reading every thread is what node_exporter does; false counts the threads without their states (cheaper)
-local thread_states = true
+local thread_states = lunasense.setting("thread_states", true)
 -- Thread states only up to this many threads: reading every thread takes seconds on very large systems
-local max_thread_states = 10000
+local max_thread_states = lunasense.setting("max_thread_states", 10000)
 
 local state_names = {
 	R = "running", S = "sleeping", D = "disk_sleep", Z = "zombie", T = "stopped",

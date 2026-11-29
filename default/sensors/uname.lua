@@ -2,7 +2,7 @@
 -- Source: /proc/sys/kernel/{ostype,osrelease,version,hostname,domainname}, `uname -m`
 
 -- Settings
-local kernel_dir = "/proc/sys/kernel"
+local kernel_dir = lunasense.setting("kernel_dir", "/proc/sys/kernel")
 
 sensor.period = 3600
 

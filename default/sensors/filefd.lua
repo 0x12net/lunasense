@@ -1,7 +1,7 @@
 -- filefd: number of allocated file handles and the maximum
 -- Source: /proc/sys/fs/file-nr
 -- Settings
-local file_nr_path = "/proc/sys/fs/file-nr"
+local file_nr_path = lunasense.setting("file_nr_path", "/proc/sys/fs/file-nr")
 
 -- "allocated  unused(always 0)  maximum"
 local content = lunasense.read(file_nr_path)

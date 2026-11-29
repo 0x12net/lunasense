@@ -1,9 +1,9 @@
 -- cpu: CPU time per mode in %, total and per core usage, from the kernel counters
 -- Source: /proc/stat
 -- Settings
-local stat_path = "/proc/stat"
+local stat_path = lunasense.setting("stat_path", "/proc/stat")
 -- Per core usage only up to this many cores (one value per core)
-local max_cores = 256
+local max_cores = lunasense.setting("max_cores", 256)
 
 -- Columns of a "cpu" line of /proc/stat, in USER_HZ ticks.
 -- guest and guest_nice are already counted in user and nice.

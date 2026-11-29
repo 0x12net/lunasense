@@ -2,8 +2,8 @@
 -- Source: `timedatectl show`, `timedatectl show-timesync --all` (systemd-timesyncd), `chronyc tracking` (chrony)
 
 -- Settings
-local timedatectl = "timedatectl"
-local chronyc = "chronyc"
+local timedatectl = lunasense.setting("timedatectl", "timedatectl")
+local chronyc = lunasense.setting("chronyc", "chronyc")
 
 -- node_exporter reads these values with the adjtimex(2) syscall, impossible from Lua: the tools
 -- give a part of them (no maximum and estimated errors, status bits, TAI offset, PPS values).

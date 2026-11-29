@@ -2,13 +2,13 @@
 -- Source: /sys/bus/pci/devices/*/{uevent,power_state,current_link_speed,current_link_width,max_link_speed,max_link_width}
 
 -- Settings
-local pci_dir = "/sys/bus/pci/devices"
+local pci_dir = lunasense.setting("pci_dir", "/sys/bus/pci/devices")
 -- PCI-to-PCI bridges (class 0x0604, 0x0609: the PCIe ports, one per slot) and SR-IOV virtual
 -- functions (hundreds per network card) are skipped, node_exporter publishes them.
-local skip_bridges = true
-local skip_virtual_functions = true
+local skip_bridges = lunasense.setting("skip_bridges", true)
+local skip_virtual_functions = lunasense.setting("skip_virtual_functions", true)
 -- Safety net, about 80 devices of 6 values
-local max_values = 500
+local max_values = lunasense.setting("max_values", 500)
 
 -- Ids are not resolved to names (pci.ids is a 1.5 MB file, node_exporter does not either by default).
 local function add(entry)

@@ -1,9 +1,9 @@
 -- lnstat: Linux network cache statistics (neighbour tables, conntrack, route cache), summed over the CPUs
 -- Source: /proc/net/stat/*
 -- Settings
-local stat_dir = "/proc/net/stat"
+local stat_dir = lunasense.setting("stat_dir", "/proc/net/stat")
 -- Files to ignore (exact names); node_exporter reads them all.
-local file_exclude = {}
+local file_exclude = lunasense.setting("file_exclude", {})
 
 local excluded = {}
 for _, name in ipairs(file_exclude) do

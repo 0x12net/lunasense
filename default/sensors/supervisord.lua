@@ -2,10 +2,10 @@
 -- Source: `supervisorctl status`
 
 -- Settings
-local supervisorctl = "supervisorctl"
+local supervisorctl = lunasense.setting("supervisorctl", "supervisorctl")
 -- Options for supervisorctl, e.g. "-c /etc/supervisor/supervisord.conf" or "-s http://localhost:9001"
-local options = ""
-local max_values = 1000
+local options = lunasense.setting("options", "")
+local max_values = lunasense.setting("max_values", 1000)
 
 -- node_exporter calls the XML-RPC interface (http://localhost:9001/RPC2); Lua has no HTTP
 -- client: supervisorctl gives the same data, when its socket is readable by this user.

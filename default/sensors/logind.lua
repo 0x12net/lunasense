@@ -2,7 +2,7 @@
 -- Source: `loginctl list-sessions`, `loginctl show-session`
 
 -- Settings
-local loginctl = "loginctl"
+local loginctl = lunasense.setting("loginctl", "loginctl")
 
 -- node_exporter talks D-Bus to logind, impossible from Lua: loginctl gives the same data.
 -- It publishes a count per (seat, remote, type, class) combination; here one count per type,

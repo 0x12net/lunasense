@@ -2,8 +2,8 @@
 -- Source: /sys/devices/system/edac/mc/mc*/{ce_count,ue_count,ce_noinfo_count,ue_noinfo_count,csrow*/}
 
 -- Settings
-local edac_dir = "/sys/devices/system/edac/mc"
-local max_values = 1000
+local edac_dir = lunasense.setting("edac_dir", "/sys/devices/system/edac/mc")
+local max_values = lunasense.setting("max_values", 1000)
 
 -- Error counts are published as totals (they only grow until the next boot), a deliberate
 -- exception to the rule of rates for counters: a rate of rare events is almost always 0 and

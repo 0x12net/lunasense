@@ -1,7 +1,7 @@
 -- tainted: kernel taint mask, its flags and whether the kernel is tainted
 -- Source: /proc/sys/kernel/tainted
 -- Settings
-local tainted_path = "/proc/sys/kernel/tainted"
+local tainted_path = lunasense.setting("tainted_path", "/proc/sys/kernel/tainted")
 
 sensor.period = 60
 

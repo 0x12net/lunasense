@@ -5,13 +5,13 @@
 -- Names like `sysctl` takes them. A parameter with several numbers is published once per
 -- number ("_0", "_1"...), or with the field names given after ':', like node_exporter's
 -- --collector.sysctl.include. Values that are not numbers are published as text.
-local sysctls = {
+local sysctls = lunasense.setting("sysctls", {
 	-- "vm.swappiness",
 	-- "fs.file-nr:allocated,unused,max",
 	-- "net.ipv4.ip_local_port_range:low,high",
 	-- "kernel.random.boot_id",
-}
-local proc_sys_dir = "/proc/sys"
+})
+local proc_sys_dir = lunasense.setting("proc_sys_dir", "/proc/sys")
 
 for _, include in ipairs(sysctls) do
 	local name, keys = include:match("^([^:]+):?(.*)$")

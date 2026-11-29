@@ -1,7 +1,7 @@
 -- bonding: number of slaves and of active (MII up) slaves per bonding interface
 -- Source: /sys/class/net/bonding_masters, /sys/class/net/<bond>/bonding/slaves, .../lower_<slave>/bonding_slave/mii_status
 -- Settings
-local net_dir = "/sys/class/net"
+local net_dir = lunasense.setting("net_dir", "/sys/class/net")
 
 local masters = lunasense.read(net_dir .. "/bonding_masters")
 if masters then

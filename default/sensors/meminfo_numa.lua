@@ -1,9 +1,9 @@
 -- meminfo_numa: memory statistics per NUMA node in bytes, and NUMA allocation rates
 -- Source: /sys/devices/system/node/node*/meminfo and numastat
 -- Settings
-local node_dir = "/sys/devices/system/node"
+local node_dir = lunasense.setting("node_dir", "/sys/devices/system/node")
 -- Published fields (node_exporter publishes all of them, about 45 per node)
-local meminfo_fields = {
+local meminfo_fields = lunasense.setting("meminfo_fields", {
 	MemTotal = true,
 	MemFree = true,
 	MemUsed = true,
@@ -13,10 +13,10 @@ local meminfo_fields = {
 	HugePages_Total = true,
 	HugePages_Free = true,
 	HugePages_Surp = true,
-}
-local numastat_fields = { numa_hit = true, numa_miss = true, other_node = true }
+})
+local numastat_fields = lunasense.setting("numastat_fields", { numa_hit = true, numa_miss = true, other_node = true })
 -- A single node repeats the values of meminfo: nothing is published then.
-local skip_single_node = true
+local skip_single_node = lunasense.setting("skip_single_node", true)
 
 local nodes = {}
 for _, name in ipairs(lunasense.list(node_dir)) do

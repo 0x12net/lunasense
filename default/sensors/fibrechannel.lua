@@ -1,9 +1,9 @@
 -- fibrechannel: port state and speed, frame and data rates, error counts per Fibre Channel host
 -- Source: /sys/class/fc_host/<host>/{port_state,speed,port_type,statistics/*}
 -- Settings
-local fc_host_path = "/sys/class/fc_host"
+local fc_host_path = lunasense.setting("fc_host_path", "/sys/class/fc_host")
 -- Error counters, published as totals (rare events, a rate would almost always be 0)
-local error_counters = {
+local error_counters = lunasense.setting("error_counters", {
 	{ "error_frames", "error frames" },
 	{ "invalid_crc_count", "invalid CRC" },
 	{ "invalid_tx_word_count", "invalid TX words" },
@@ -13,7 +13,7 @@ local error_counters = {
 	{ "nos_count", "NOS" },
 	{ "fcp_packet_aborts", "FCP packet aborts" },
 	{ "dumped_frames", "dumped frames" },
-}
+})
 
 -- Counters are hexadecimal ("0x1f"); all bits set (shown as -1 by Lua) means not supported by the driver
 local function counter(path)

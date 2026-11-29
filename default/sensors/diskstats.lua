@@ -1,25 +1,25 @@
--- diskstats: read and write throughput, operations per second and busy time per block device
+-- diskstats: read and write throughput and totals, operations per second, latency and busy time per block device
 -- Source: /proc/diskstats
 -- Settings
-local diskstats_path = "/proc/diskstats"
+local diskstats_path = lunasense.setting("diskstats_path", "/proc/diskstats")
 -- node_exporter default device exclude: ^(z?ram|loop|fd|(h|s|v|xv)d[a-z]|nvme\d+n\d+p)\d+$
 -- (RAM disks, loop devices, floppies and partitions), as Lua patterns
-local device_exclude = {
+local device_exclude = lunasense.setting("device_exclude", {
 	"^z?ram%d+$",
 	"^loop%d+$",
 	"^fd%d+$",
 	"^[hsv]d[a-z]%d+$",
 	"^xvd[a-z]%d+$",
 	"^nvme%d+n%d+p%d+$",
-}
+})
 -- Sectors of /proc/diskstats are always 512 bytes
-local sector_size = 512
+local sector_size = lunasense.setting("sector_size", 512)
 -- Paths of multipath devices are skipped: their multipath device (dm-N) has the total
 -- (node_exporter has no such default)
-local sys_block_path = "/sys/block"
-local skip_multipath_paths = true
--- At most this many devices (5 values each)
-local max_devices = 100
+local sys_block_path = lunasense.setting("sys_block_path", "/sys/block")
+local skip_multipath_paths = lunasense.setting("skip_multipath_paths", true)
+-- At most this many devices (9 values each)
+local max_devices = lunasense.setting("max_devices", 100)
 
 -- Devices used as paths by a multipath map ("mpath-" uuid; LVM or crypt maps are kept)
 local multipath_paths = {}
@@ -61,8 +61,10 @@ for line in lunasense.lines(diskstats_path) do
 		devices = devices + 1
 		local reads = tonumber(fields[4])
 		local read_sectors = tonumber(fields[6])
+		local read_ms = tonumber(fields[7])
 		local writes = tonumber(fields[8])
 		local write_sectors = tonumber(fields[10])
+		local write_ms = tonumber(fields[11])
 		local io_ms = tonumber(fields[13])
 		local function key(field)
 			return lunasense.id("diskstats", device, field)
@@ -92,6 +94,49 @@ for line in lunasense.lines(diskstats_path) do
 			name = "Disk " .. device .. " writes",
 			value = lunasense.round(lunasense.rate(key("writes"), writes), 2),
 			unit = "/s",
+		}
+		-- Bytes since the boot: Home Assistant makes daily or monthly totals of them
+		-- (worn SSDs, volumes billed by the write), exact even when runs are missed.
+		lunasense.add{
+			id = key("read_total"),
+			name = "Disk " .. device .. " read total",
+			value = read_sectors * sector_size,
+			unit = "B",
+			class = "data_size",
+			state_class = "total_increasing",
+		}
+		lunasense.add{
+			id = key("write_total"),
+			name = "Disk " .. device .. " write total",
+			value = write_sectors * sector_size,
+			unit = "B",
+			class = "data_size",
+			state_class = "total_increasing",
+		}
+		-- Average time of an operation since the previous run, like the await of
+		-- iostat: the quality of the storage, which the throughput does not show.
+		-- 0 without operations, so that an idle disk keeps a value.
+		local function latency(name, time_ms, count)
+			local time_delta = lunasense.delta(key(name .. "_time"), time_ms)
+			local count_delta = lunasense.delta(key(name .. "_count"), count)
+			if time_delta == nil or count_delta == nil then
+				return nil
+			end
+			return count_delta > 0 and lunasense.round(time_delta / count_delta, 2) or 0
+		end
+		lunasense.add{
+			id = key("read_latency"),
+			name = "Disk " .. device .. " read latency",
+			value = latency("read", read_ms, reads),
+			unit = "ms",
+			class = "duration",
+		}
+		lunasense.add{
+			id = key("write_latency"),
+			name = "Disk " .. device .. " write latency",
+			value = latency("write", write_ms, writes),
+			unit = "ms",
+			class = "duration",
 		}
 		-- Milliseconds spent doing I/O per second of time, as a percentage
 		local busy = lunasense.rate(key("busy"), io_ms)

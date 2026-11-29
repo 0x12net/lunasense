@@ -2,7 +2,7 @@
 -- Source: /etc/os-release, /usr/lib/os-release
 
 -- Settings
-local os_release_files = { "/etc/os-release", "/usr/lib/os-release" }
+local os_release_files = lunasense.setting("os_release_files", { "/etc/os-release", "/usr/lib/os-release" })
 
 sensor.period = 3600
 

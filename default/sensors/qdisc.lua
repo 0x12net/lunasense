@@ -1,12 +1,12 @@
 -- qdisc: traffic of the root queueing discipline of each network interface: bytes, packets, drops per second, queue length
 -- Source: tc -s -j qdisc show (iproute2)
 -- Settings
-local tc_command = "tc -s -j qdisc show"
+local tc_command = lunasense.setting("tc_command", "tc -s -j qdisc show")
 -- Interfaces to ignore (Lua patterns). node_exporter has no such default: container (veth) and
 -- VM (vnet, tap) interfaces would give 8 values each on container and VM hosts.
-local device_exclude = { "^veth", "^vnet", "^tap" }
+local device_exclude = lunasense.setting("device_exclude", { "^veth", "^vnet", "^tap" })
 -- Kinds of qdisc to ignore: "noqueue" (virtual interfaces) has no queue and counts nothing.
-local kind_exclude = { noqueue = true }
+local kind_exclude = lunasense.setting("kind_exclude", { noqueue = true })
 
 local function excluded(name)
 	for _, pattern in ipairs(device_exclude) do

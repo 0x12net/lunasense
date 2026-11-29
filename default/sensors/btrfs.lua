@@ -1,8 +1,8 @@
 -- btrfs: space allocation per block group type, commits, device sizes and device errors per Btrfs filesystem
 -- Source: /sys/fs/btrfs/<uuid>/{label,allocation,commit_stats,devices,devinfo}
 -- Settings
-local btrfs_path = "/sys/fs/btrfs"
-local block_group_types = { "data", "metadata", "system" }
+local btrfs_path = lunasense.setting("btrfs_path", "/sys/fs/btrfs")
+local block_group_types = lunasense.setting("block_group_types", { "data", "metadata", "system" })
 
 -- "key value" lines (commit_stats, devinfo/<id>/error_stats)
 local function key_values(path)

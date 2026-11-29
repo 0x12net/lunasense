@@ -1,9 +1,9 @@
 -- arp: number of ARP (IPv4 neighbour) entries per network device
 -- Source: /proc/net/arp
 -- Settings
-local arp_path = "/proc/net/arp"
+local arp_path = lunasense.setting("arp_path", "/proc/net/arp")
 -- Devices to ignore (exact names); node_exporter has no device filter by default.
-local device_exclude = {}
+local device_exclude = lunasense.setting("device_exclude", {})
 
 local excluded = {}
 for _, name in ipairs(device_exclude) do

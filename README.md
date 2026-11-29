@@ -18,8 +18,8 @@ The daemon stops on `SIGINT` or `SIGTERM`. It does not need root.
 
 ### Startup checks
 
-- A sensor script is refused if the script or its directory is writable by every user, since anyone could run code as the daemon user.
-- A warning is logged when the daemon runs as root, when the configuration file with the password or the TLS client key is readable by every user, when a sensor is writable by its group and when the password is sent without TLS to a non local broker.
+- The configuration file and the sensor scripts are refused if they or their directory are writable by every user, since anyone could run code as the daemon user: the configuration chooses the scripts and their settings, some of which are commands. A directory with the sticky bit (like `/tmp`) is accepted, as other users cannot replace the files of the daemon user there.
+- A warning is logged when the daemon runs as root, when the configuration file with the password or the TLS client key is readable by every user, when the configuration or a sensor is writable by its group and when the password is sent without TLS to a non local broker.
 
 ## Configuration
 
@@ -35,8 +35,14 @@ lunasense --config /path/to/config.toml
 mqtt-broker = "192.168.1.10"
 mqtt-user = "lunasense"
 mqtt-password = "secret"
-sensors = ["cpu", "meminfo", "filesystem"]
-homeassistant = true
+homeassistant = "homeassistant/{component}/{host}_{id}/config"
+
+[sensors.cpu]
+exclude = ["cpu_core*"]
+
+[sensors.meminfo]
+
+[sensors.filesystem]
 ```
 
 | Option | Environment variable | Default | Description |
@@ -50,26 +56,24 @@ homeassistant = true
 | `mqtt-ca` | `LUNASENSE_MQTT_CA` | system CA bundle | PEM CA bundle that verifies the broker |
 | `mqtt-client-cert` | `LUNASENSE_MQTT_CLIENT_CERT` | | PEM client certificate |
 | `mqtt-client-key` | `LUNASENSE_MQTT_CLIENT_KEY` | | PEM client private key |
-| `client-id` | `LUNASENSE_CLIENT_ID` | short hostname | Identifier of this machine, used in topics |
-| `prefix` | `LUNASENSE_PREFIX` | `lunasense` | Prefix of the published topics |
+| `topic` | `LUNASENSE_TOPIC` | `lunasense/{host}/{id}` | Topic of the values, see [Topics](#topics) |
 | `update-period` | `LUNASENSE_UPDATE_PERIOD` | `10` | Seconds between two updates, a sensor can run less often with `sensor.period` |
-| `sensors` | `LUNASENSE_SENSORS` | `[]` | Enabled sensors, see [Sensors](#sensors) |
+| `[sensors.<name>]` | `LUNASENSE_SENSORS`, `LUNASENSE_SENSOR_*` | none | Enabled sensors and their parameters, see [Sensors](#sensors) |
 | `sensors-path` | `LUNASENSE_SENSORS_PATH` | `sensors` | Directory of the sensor scripts |
-| `homeassistant` | `LUNASENSE_HOMEASSISTANT` | `false` | Register the sensors on Home Assistant |
-| `homeassistant-prefix` | `LUNASENSE_HOMEASSISTANT_PREFIX` | `homeassistant` | Home Assistant discovery prefix |
+| `homeassistant` | `LUNASENSE_HOMEASSISTANT` | no discovery | Topic of the Home Assistant discovery messages, see [Home Assistant](#home-assistant) |
 | `log-verbosity` | `LUNASENSE_LOG_VERBOSITY` | `2` | 0 error, 1 warn, 2 info, 3 debug, 4 trace |
 
 - Unknown options are rejected, so a typo is reported at startup.
-- `client-id` and the names in `sensors` may contain only letters, digits, `-` and `_`: they are used in topics and Home Assistant ids. The default `client-id` is the hostname up to its first `.`.
-- `prefix` and `homeassistant-prefix` are topics: they cannot be empty, start with `$` or `/`, contain `//` or the wildcards `#` and `+`.
+- Sensor names may contain only letters, digits, `-` and `_`: they are used in topics and Home Assistant ids. So does the hostname.
 - Relative paths (`sensors-path`, `mqtt-ca`, `mqtt-client-cert`, `mqtt-client-key`) start from the directory of the configuration file: by default the sensors are in the `sensors` directory next to it.
 
 ### Environment variables
 
 Environment variables override the values of the configuration file. Their name is `LUNASENSE_` followed by the option name in upper case, with `-` replaced by `_`.
 
-- `LUNASENSE_SENSORS` is a comma separated list: `LUNASENSE_SENSORS=cpu,meminfo,filesystem`.
-- Numeric options accept only numbers, `LUNASENSE_HOMEASSISTANT` only `true` or `false`.
+- `LUNASENSE_SENSORS` is a comma separated list of the enabled sensors: `LUNASENSE_SENSORS=cpu,meminfo,filesystem`. Their parameters of the file are kept, the sensors not listed are disabled.
+- `LUNASENSE_SENSOR_<SENSOR>__<PARAMETER>`, with two `_` before the parameter, sets a parameter of a sensor and enables it: `LUNASENSE_SENSOR_THERMAL_ZONE__MAX_VALUES=50`. The value is TOML (`'["cpu_core*"]'`, `50`, `true`), or a string when it is not valid TOML. These variables apply after `LUNASENSE_SENSORS`.
+- Numeric options accept only numbers, boolean options only `true` or `false`.
 - Empty variables are ignored, unknown `LUNASENSE_*` variables are rejected at startup.
 
 If no configuration path is given and `/etc/lunasense/config.toml` does not exist, the daemon runs with the environment variables only:
@@ -99,17 +103,33 @@ mqtt-client-key = "client.key"
 
 ## Sensors
 
-A sensor is enabled by adding its name to `sensors`: `cpu` runs the script `cpu.lua` from `sensors-path`.
+A sensor is enabled by a table `[sensors.<name>]`: `[sensors.cpu]` runs the script `cpu.lua` from `sensors-path`. The sensors start in the alphabetical order of their names. The table holds the parameters of the sensor, all optional:
 
-The sensors in [default/sensors](default/sensors) port the Linux collectors of [Prometheus node_exporter](https://github.com/prometheus/node_exporter), with the same names. The differences come from Home Assistant:
+| Parameter | Description |
+|---|---|
+| `include` | Patterns of the ids to publish, all if not set. `*` matches any text: `include = ["cpu_user", "cpu_system"]` |
+| `exclude` | Patterns of the ids not to publish: `exclude = ["cpu_core*"]` |
+| any other | A setting of the script, see below |
 
-- Counters are published as rates, per second or as a percentage of time: `diskstats_sda_read` is in B/s, `cpu_user` in %. Rates have a value from the second run of the sensor.
+```toml
+[sensors.netdev]
+device_include = ["^eth0$", "^wlan0$"]  # a setting of netdev.lua
+exclude = ["*_drop", "*_errors"]        # ids not published
+```
+
+`include` and `exclude` apply to the values of any script. The settings are specific to each script: they are listed with their defaults in the `-- Settings` section at the top of the script. An unknown setting (a typo) or a value of the wrong type is reported as an error of the sensor.
+
+The sensors in [default/sensors](default/sensors) port the Linux collectors of [Prometheus node_exporter](https://github.com/prometheus/node_exporter), with the same names, plus `openrc`, the counterpart of `systemd` for the systems running OpenRC (Alpine, Gentoo, Artix). The differences come from Home Assistant:
+
+- Counters are published as rates, per second or as a percentage of time: `diskstats_sda_read` is in B/s, `cpu_user` in %. Rates have a value from the second run of the sensor. The bytes of the network interfaces and of the disks are also published as totals since the boot (`netdev_eth0_rx_total`, `diskstats_sda_write_total`, `state_class` `total_increasing`): Home Assistant makes exact daily or monthly volumes of them with its Utility Meter helper, and handles the reset at reboot.
 - Values are aggregated instead of being published per CPU and item: interrupts per IRQ, not per IRQ and CPU.
 - Collectors with hundreds of fields (`netstat`, `vmstat`) publish the fields of the node_exporter default filters.
-- Filters and paths are settings at the top of each script, with the node_exporter defaults.
+- Filters, limits and paths are settings of each script, with the node_exporter defaults.
 - A few collectors need a syscall, netlink or D-Bus, out of reach of Lua: they use the command shown in the table, and publish nothing when it is not installed. `perf` also needs `kernel.perf_event_paranoid` at 0 or less, `ntp` and `timex` read the local time daemon (chrony or systemd-timesyncd) instead of querying a server.
 
 A sensor finds what the machine has: without the hardware or the subsystem (ZFS, InfiniBand, a battery, ...) it publishes nothing. Files readable only by root (`slabinfo`, `rapl` on most systems) give no values either.
+
+The sensors marked in the `Example config` column are enabled in [default/config.toml](default/config.toml), a selection for a virtual server in a datacenter: CPU steal and iowait, reboots, pressure stall, blocked and hung tasks, memory, swap and OOM kills, disk space, inodes, IOPS and latency, network traffic and quality, connection tracking, failed services and clock synchronization. With `include`, it publishes about 85 values instead of the 800 of all the sensors. The hardware sensors (`hwmon`, `thermal_zone`, `powersupplyclass`, `cpufreq`, ...) are for physical machines.
 
 | Sensor | Values | Example config | Command used |
 |---|---|---|---|
@@ -119,11 +139,11 @@ A sensor finds what the machine has: without the hardware or the subsystem (ZFS,
 | `btrfs` | Space allocation per block group type, commits, device sizes and device errors per Btrfs filesystem |  |  |
 | `buddyinfo` | Free memory blocks per NUMA node, zone and block size (order) |  |  |
 | `cgroups` | Number of control groups and enabled state of each cgroup controller |  |  |
-| `conntrack` | Netfilter connection tracking entries, limit and event rates |  |  |
+| `conntrack` | Netfilter connection tracking entries, limit and event rates | yes |  |
 | `cpu` | CPU time per mode in %, total and per core usage, from the kernel counters | yes |  |
 | `cpu_vulnerabilities` | State of the mitigation of each known CPU vulnerability |  |  |
-| `cpufreq` | Current CPU frequency per core (minimum, average, maximum on many CPUs), frequency limits and governor | yes |  |
-| `diskstats` | Read and write throughput, operations per second and busy time per block device | yes |  |
+| `cpufreq` | Current CPU frequency per core (minimum, average, maximum on many CPUs), frequency limits and governor |  |  |
+| `diskstats` | Read and write throughput and totals, operations per second, latency and busy time per block device | yes |  |
 | `dmi` | Firmware, board, chassis and product information of the machine (DMI/SMBIOS) |  |  |
 | `dmmultipath` | State, size and number of active and failed paths per device-mapper multipath device |  |  |
 | `drbd` | Connection state, roles, disk states, network and disk throughput, pending requests and out of sync data per DRBD device |  |  |
@@ -133,12 +153,12 @@ A sensor finds what the machine has: without the hardware or the subsystem (ZFS,
 | `ethtool` | Error, drop and miss counters per second of the network interface drivers (ethtool -S) |  | ethtool |
 | `fibrechannel` | Port state and speed, frame and data rates, error counts per Fibre Channel host |  |  |
 | `filefd` | Number of allocated file handles and the maximum |  |  |
-| `filesystem` | Size, free and available space, used %, inodes and read-only state per mount point | yes | df |
-| `hwmon` | Temperatures, fans, voltages, currents, power and energy of the hardware monitoring chips | yes |  |
+| `filesystem` | Size, free and available space, used %, inodes (total, free, used %) and read-only state per mount point | yes | df |
+| `hwmon` | Temperatures, fans, voltages, currents, power and energy of the hardware monitoring chips |  |  |
 | `infiniband` | State, rate, traffic and error rates of the InfiniBand (and RoCE/iWARP) ports |  |  |
 | `interrupts` | Hardware interrupts per second per IRQ, summed over the CPUs, MSI queues summed per device |  |  |
 | `ipvs` | IPVS (Linux virtual server) connection, packet and byte rates, services, backends and their connections |  |  |
-| `kernel_hung` | Number of hung tasks detected by the kernel since the boot |  |  |
+| `kernel_hung` | Number of hung tasks detected by the kernel since the boot | yes |  |
 | `ksmd` | Kernel samepage merging state, shared pages and full scan rate |  |  |
 | `lnstat` | Linux network cache statistics (neighbour tables, conntrack, route cache), summed over the CPUs |  |  |
 | `loadavg` | Load averages over 1, 5 and 15 minutes | yes |  |
@@ -148,18 +168,19 @@ A sensor finds what the machine has: without the hardware or the subsystem (ZFS,
 | `meminfo_numa` | Memory statistics per NUMA node in bytes, and NUMA allocation rates |  |  |
 | `mountstats` | Per NFS mount point: throughput, operations per second, READ and WRITE rates and round trip times, timeouts |  |  |
 | `netclass` | Operational state, carrier, link speed and MTU of each network interface |  |  |
-| `netdev` | Bytes, packets, errors and drops per second received and transmitted by each network interface | yes |  |
-| `netstat` | IP, ICMP, TCP and UDP protocol counters per second (node_exporter default field selection) |  |  |
+| `netdev` | Bytes, packets, errors and drops per second, and total bytes, received and transmitted by each network interface | yes |  |
+| `netstat` | IP, ICMP, TCP and UDP protocol counters per second (node_exporter default field selection) | yes |  |
 | `network_route` | Number of IPv4 and IPv6 unicast routes, interface and gateway of the default routes |  |  |
 | `nfs` | NFS client RPC rates (calls, retransmissions) and rates of the main operations, all NFS versions summed |  |  |
 | `nfsd` | NFS server throughput, threads, RPC and reply cache rates, rates of the main operations, all NFS versions summed |  |  |
 | `ntp` | State of the NTP synchronization: server, stratum, leap status, root delay and dispersion, offset, sanity |  | chronyc or timedatectl |
 | `nvme` | Model, serial, firmware and state per NVMe controller, size and used space per namespace |  |  |
 | `nvmesubsystem` | NVMe-oF / multipath subsystems: I/O policy, number of controller paths and live paths, state per path |  |  |
-| `os` | Operating system name, version and support end from os-release | yes |  |
+| `openrc` | Number of OpenRC services per state, failed services, current runlevel, system state and OpenRC version |  | rc-status |
+| `os` | Operating system name, version and support end from os-release |  |  |
 | `pcidevice` | Identification, power state and PCIe link speed and width of the PCI devices |  |  |
 | `perf` | System wide rates of CPU hardware and software events (cycles, instructions, cache misses, faults...) |  | perf |
-| `powersupplyclass` | State, charge, voltage, current and power of the batteries and power supplies | yes |  |
+| `powersupplyclass` | State, charge, voltage, current and power of the batteries and power supplies |  |  |
 | `pressure` | Pressure stall information, share of time tasks are stalled on CPU, IO, memory and IRQ in % | yes |  |
 | `processes` | Number of processes and threads, per state, and their limits |  |  |
 | `qdisc` | Traffic of the root queueing discipline of each network interface: bytes, packets, drops per second, queue length |  | tc |
@@ -172,21 +193,21 @@ A sensor finds what the machine has: without the hardware or the subsystem (ZFS,
 | `sockstat` | Sockets in use per protocol (IPv4 and IPv6), orphaned and TIME_WAIT TCP sockets, socket memory |  |  |
 | `softirqs` | Software interrupts per second per type, summed over the CPUs |  |  |
 | `softnet` | Network packets processed, dropped and squeezed per second in the softirq backlog, summed over the CPUs |  |  |
-| `stat` | Context switch, fork, interrupt and softirq rates, running and blocked processes, boot time |  |  |
+| `stat` | Context switch, fork, interrupt and softirq rates, running and blocked processes, boot time | yes |  |
 | `supervisord` | State and uptime of the processes managed by supervisord |  | supervisorctl |
 | `swap` | Size, used space and priority of each swap device or file | yes |  |
 | `sysctl` | Values of chosen kernel parameters (sysctl), none by default |  |  |
 | `systemd` | Number of units per state, failed units, system state, systemd version and virtualization | yes | systemctl |
 | `tainted` | Kernel taint mask, its flags and whether the kernel is tainted |  |  |
 | `tapestats` | Read and write throughput, operations per second, busy time and outstanding I/O per SCSI tape drive |  |  |
-| `tcpstat` | Number of TCP connections per state (IPv4 and IPv6) and bytes waiting in their queues |  |  |
+| `tcpstat` | Number of TCP connections per state (IPv4 and IPv6) and bytes waiting in their queues | yes |  |
 | `textfile` | Samples of the Prometheus text format files written by other programs (cron jobs...) |  |  |
-| `thermal_zone` | Temperature of the thermal zones and state of the cooling devices per type | yes |  |
+| `thermal_zone` | Temperature of the thermal zones and state of the cooling devices per type |  |  |
 | `time` | System time, time zone and its offset, current and available clock sources |  |  |
-| `timex` | Kernel clock discipline: synchronization, frequency adjustment and offset |  | timedatectl or chronyc |
+| `timex` | Kernel clock discipline: synchronization, frequency adjustment and offset | yes | timedatectl or chronyc |
 | `udp_queues` | Memory allocated in the kernel for UDP datagrams in the send and receive queues, IPv4 and IPv6 |  |  |
-| `uname` | Kernel name, release, version, machine architecture, host and domain names | yes |  |
-| `vmstat` | Virtual memory event rates (page faults, paging, swapping, OOM kills) |  |  |
+| `uname` | Kernel name, release, version, machine architecture, host and domain names |  |  |
+| `vmstat` | Virtual memory event rates (page faults, paging, swapping, OOM kills) | yes |  |
 | `watchdog` | State, timeouts and time left of the hardware and software watchdogs |  |  |
 | `wifi` | Wireless link quality, signal, connection, frequency, bitrates and station traffic of the WiFi interfaces |  | iw (optional) |
 | `xfrm` | IPsec (XFRM) error counters per second |  |  |
@@ -224,7 +245,7 @@ Each value is a table:
 | `value` | yes | A number, a string, or a boolean published as `ON` / `OFF`. A `nil` value is skipped: rates have no value on the first run |
 | `name` | no | Human readable name, the id by default |
 | `unit` | no | Unit of the value, `%`, `°C`, `B/s`, ... |
-| `class` | no | Home Assistant [device class](https://www.home-assistant.io/integrations/sensor/#device-class), `None` (the default) if there is none, same characters as `id`; it is also part of the topic |
+| `class` | no | Home Assistant [device class](https://www.home-assistant.io/integrations/sensor/#device-class), `none` (the default) if there is none, same characters as `id`; it is also part of the topic |
 | `state_class` | no | Home Assistant [state class](https://developers.home-assistant.io/docs/core/entity/sensor/#available-state-classes): `measurement` (the default for numbers), `total`, `total_increasing`, or `none` |
 
 And for the whole script:
@@ -251,8 +272,19 @@ The `lunasense` table gives the scripts a few helpers:
 | `lunasense.ratio(key, part, total)` | Percentage of the change of `part` in the change of `total`, the CPU time of a mode for example |
 | `lunasense.round(value, digits)` | `value` rounded to `digits` decimals |
 | `lunasense.time()` | Monotonic clock in seconds |
+| `lunasense.setting(name, default)` | The setting `name` of the configuration, `default` if not set. A value of another type than `default` is an error |
 
-`lunasense --try script.lua...` runs scripts twice, one second apart, and prints the values of the second run: a quick way to check a sensor without a broker.
+Settings are read at the top of the script, one per local variable:
+
+```lua
+-- Settings
+local device_exclude = lunasense.setting("device_exclude", { "^veth" })
+local max_values = lunasense.setting("max_values", 100)
+```
+
+A setting of the configuration the script never asks for is an error, so a typo does not go unnoticed. `include` and `exclude` are used by the daemon, they cannot be settings.
+
+`lunasense --try script.lua...` runs scripts twice, one second apart, and prints the values of the second run: a quick way to check a sensor without a broker. The parameters are taken from the `LUNASENSE_SENSOR_*` variables: `LUNASENSE_SENSOR_CPU__EXCLUDE='["cpu_core*"]' lunasense --try default/sensors/cpu.lua`.
 
 - A script that finds nothing to publish (missing hardware) adds no value: that is not an error.
 - The `sensor` table is reset before each run, global variables are kept, so a script can remember values between runs. The `lunasense` rates keep their state too: the counter of a key not used during 3 runs is forgotten (device gone), the next rate of that key is `nil`. A key used twice in one run is two counters, in the order of the calls.
@@ -266,10 +298,25 @@ The `lunasense` table gives the scripts a few helpers:
 
 Lunasense supports MQTT 5 and MQTT 3.1.1. With `mqtt-version = "auto"` (the default) it connects with MQTT 5 and switches to 3.1.1 if the broker refuses it.
 
-| Topic | Payload |
+| Topic (default `topic`) | Payload |
 |---|---|
-| `<prefix>/<client-id>/<sensor.class>/<sensor.id>` | Sensor value, retained for the sensors with a `sensor.period` longer than `update-period` |
-| `<prefix>/<client-id>/state` | `ON` while the daemon runs, `OFF` after it stops (retained) |
+| `lunasense/<host>/<id>` | Sensor value, retained for the sensors with a `sensor.period` longer than `update-period` |
+| `lunasense/<host>/state` | `ON` while the daemon runs, `OFF` after it stops (retained) |
+
+### Topics
+
+`topic` is a template with these placeholders:
+
+| Placeholder | Value |
+|---|---|
+| `{host}` | The hostname, up to its first `.` |
+| `{sensor}` | The sensor name, `lunasense` for the state |
+| `{class}` | The `class` of the value, `none` if it has none, `connectivity` for the state |
+| `{id}` | The `id` of the value, `state` for the state. Required |
+
+For example `topic = "home/{host}/{sensor}/{id}"` publishes the CPU usage on `home/my-pc/cpu/cpu_usage` and the state on `home/my-pc/lunasense/state`. A topic cannot start with `$` or `/`, contain `//` or the wildcards `#` and `+`. A value whose topic is the one of the state is skipped with a warning: with the default `topic`, a value with the id `state`. The ids of the default sensors start with the sensor name, so none of them is `state`.
+
+The MQTT client id is `lunasense-<host>`: two machines need different hostnames.
 
 - Messages are published with QoS 1, the keep alive is 30 seconds. A broker that does not read what is sent for 10 seconds is considered gone and the daemon reconnects.
 - At most 100 messages wait for their acknowledgement (or the Receive Maximum of the broker if lower): when the broker does not acknowledge them, the next messages are dropped and a warning is logged once.
@@ -285,14 +332,14 @@ With MQTT 5:
 
 ## Home Assistant
 
-With `homeassistant = true` the machine is registered as a Home Assistant device. Discovery messages are published on start, on every reconnection and then once a minute:
+With `homeassistant` set, the machine is registered as a Home Assistant device named after its hostname. Discovery messages are published on start, on every reconnection and then once a minute. `homeassistant` is the template of their topic, with the placeholders of `topic` and `{component}`: `sensor`, or `binary_sensor` for the state. With `homeassistant = "homeassistant/{component}/{host}_{id}/config"`:
 
 | Topic | Entity |
 |---|---|
-| `<homeassistant-prefix>/sensor/<client-id>_<sensor.id>/config` | One sensor per enabled sensor |
-| `<homeassistant-prefix>/binary_sensor/<client-id>_state/config` | Connectivity state of the machine |
+| `homeassistant/sensor/<host>_<id>/config` | One sensor per value |
+| `homeassistant/binary_sensor/<host>_state/config` | Connectivity state of the machine |
 
-`homeassistant-prefix` must match the discovery prefix of the Home Assistant MQTT integration. An example of a sensor discovery message:
+The template must contain `{component}` and `{id}` and end with `/config`. Its first level must match the discovery prefix of the Home Assistant MQTT integration, `homeassistant` by default. An example of a sensor discovery message:
 
 ```json
 {
@@ -305,12 +352,12 @@ With `homeassistant = true` the machine is registered as a Home Assistant device
         "identifiers": "my-pc"
     },
     "expire_after": 60,
-    "state_topic": "lunasense/my-pc/None/cpu_usage",
+    "state_topic": "lunasense/my-pc/cpu_usage",
     "unique_id": "my-pc_cpu_usage"
 }
 ```
 
-- `device_class` is set only when the class is not `None`, `unit_of_measurement` only when the value has a unit, `state_class` only when it has one.
+- `device_class` is set only when the class is not `none`, `unit_of_measurement` only when the value has a unit, `state_class` only when it has one.
 - `expire_after` is 60 seconds, or three periods of the sensor if longer: the sensors become unavailable when the machine stops updating them.
 
 ## Testing

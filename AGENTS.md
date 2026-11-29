@@ -28,10 +28,10 @@ Lunasense is a Linux daemon publishing system sensors to MQTT 5 / 3.1.1, with Ho
 
 ## Sensors
 
-- The default sensors in `default/sensors/` port the Linux collectors of Prometheus node_exporter: one script per collector, with its name.
+- The default sensors in `default/sensors/` port the Linux collectors of Prometheus node_exporter: one script per collector, with its name. Own sensors without a collector (`openrc`) follow the same rules.
 - Publish rates (per second, or % of time) for counters, with the `lunasense` helpers (`src/prelude.lua`); gauges as they are.
 - Missing hardware or subsystem: no values, not an error. Stay well below 1000 values per script: aggregate instead of one value per CPU x item.
-- Settings (filters, paths) are local variables at the top of the script, with the node_exporter defaults.
+- Settings (filters, limits, paths) are local variables in the `-- Settings` section at the top of the script, read with `lunasense.setting("<name>", <node_exporter default>)`: the name is the variable name, so `[sensors.<name>]` in the configuration can override it. `include` and `exclude` are reserved for the daemon filter.
 - First line `-- <name>: <description>`, second line `-- Source: <files or commands>`.
 - Prefer `/proc` and `/sys`; external commands only when there is no file interface, a missing command gives no values.
 - Check a script with `lunasense --try default/sensors/<name>.lua`.

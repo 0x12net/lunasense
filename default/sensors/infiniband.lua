@@ -1,9 +1,9 @@
 -- infiniband: state, rate, traffic and error rates of the InfiniBand (and RoCE/iWARP) ports
 -- Source: /sys/class/infiniband/<device>/{fw_ver,ports/<port>/{state,phys_state,rate,counters/*,counters_ext/*}}
 -- Settings
-local infiniband_dir = "/sys/class/infiniband"
+local infiniband_dir = lunasense.setting("infiniband_dir", "/sys/class/infiniband")
 -- Devices to ignore (exact names); node_exporter has no device filter by default.
-local device_exclude = {}
+local device_exclude = lunasense.setting("device_exclude", {})
 
 -- Port counters published as rates per second: file, id, name, multiplier
 -- (port_*_data counts octets divided by 4)

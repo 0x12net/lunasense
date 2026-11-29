@@ -1,7 +1,7 @@
 -- softnet: network packets processed, dropped and squeezed per second in the softirq backlog, summed over the CPUs
 -- Source: /proc/net/softnet_stat
 -- Settings
-local softnet_path = "/proc/net/softnet_stat"
+local softnet_path = lunasense.setting("softnet_path", "/proc/net/softnet_stat")
 
 -- Columns (1-based) of the hexadecimal counters, one line per CPU
 local counters = {

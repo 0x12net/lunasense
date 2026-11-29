@@ -1,7 +1,7 @@
 -- loadavg: load averages over 1, 5 and 15 minutes
 -- Source: /proc/loadavg
 -- Settings
-local loadavg_path = "/proc/loadavg"
+local loadavg_path = lunasense.setting("loadavg_path", "/proc/loadavg")
 
 local content = lunasense.read(loadavg_path)
 if content then

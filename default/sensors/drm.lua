@@ -2,7 +2,7 @@
 -- Source: /sys/class/drm/card*/device/{uevent,gpu_busy_percent,mem_info_*,power_dpm_force_performance_level}
 
 -- Settings
-local drm_dir = "/sys/class/drm"
+local drm_dir = lunasense.setting("drm_dir", "/sys/class/drm")
 
 -- Like node_exporter, only the amdgpu driver: the other drivers have no such files.
 local memories = {
